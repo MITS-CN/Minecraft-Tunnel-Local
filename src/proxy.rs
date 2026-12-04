@@ -123,7 +123,10 @@ pub fn handle_client(
                 h.port,
                 next_state_name(h.next_state)
             ));
-            if h.next_state != 1 && h.next_state != 2 {
+            // Minecraft 1.20.5+ defines intention 3 as a transferred connection.
+            // Login-Hall uses the protocol Transfer packet, so this is a valid
+            // handshake and must be forwarded to ViaProxy like Login/Status.
+            if !matches!(h.next_state, 1 | 2 | 3) {
                 logger.warn(&format!(
                     "[{}] {} 状态={} 拒绝转发",
                     conn_id,

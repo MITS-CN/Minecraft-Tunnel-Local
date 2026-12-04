@@ -213,6 +213,18 @@ mod handshake_tests {
     }
 
     #[test]
+    #[test]
+    fn parses_transfer_handshake_intention() {
+        // Transfer intention 3 is used by Minecraft 1.20.5+ after a Transfer packet.
+        let payload = [
+            0x00, 0x86, 0x06, 0x09, b'l', b'o', b'c', b'a', b'l', b'h', b'o', b's', b't',
+            0x63, 0xDD, 0x03,
+        ];
+        let handshake = parse_handshake(&payload).expect("valid transfer handshake");
+        assert_eq!(handshake.next_state, 3);
+        assert_eq!(next_state_name(handshake.next_state), "转服");
+    }
+
     fn rejects_non_handshake_packet_id() {
         assert!(parse_handshake(&[0x01, 0x00, 0x00]).is_none());
     }
