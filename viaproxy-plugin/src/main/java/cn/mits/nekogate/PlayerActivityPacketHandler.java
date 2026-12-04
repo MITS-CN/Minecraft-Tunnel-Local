@@ -208,11 +208,18 @@ final class PlayerActivityPacketHandler extends PacketHandler {
             }
         }
 
-        if (!this.joined.get() && packet.getClass().getSimpleName().contains("LoginGameProfile")) {
+        // Publish only after both sides have entered PLAY. Depending on the
+        // ViaProxy login path, the decoded login-success packet class is not a
+        // stable signal (and may not pass through this handler at all). The first
+        // backend PLAY packet is a protocol-independent point where the profile
+        // is available and PlayerService can safely send chat/title packets.
+        if (!this.joined.get()
+                && this.proxyConnection.getC2pConnectionState() == ConnectionState.PLAY
+                && this.proxyConnection.getP2sConnectionState() == ConnectionState.PLAY) {
             String player = playerName();
             if (player != null && this.joined.compareAndSet(false, true)) {
                 this.joinedAt = Instant.now();
-                logLoginDiagnostic("LOGIN_ACCEPTED", "server profile established; packets=" + this.loginDiagnosticPackets
+                logLoginDiagnostic("LOGIN_ACCEPTED", "both directions entered PLAY; packets=" + this.loginDiagnosticPackets
                         + " bytes=" + this.loginDiagnosticBytes);
                 publish(new NekoGateEvents.PlayerJoin(Instant.now(), apiPlayer(), this.entryPort));
                 logJoinIfReady();
