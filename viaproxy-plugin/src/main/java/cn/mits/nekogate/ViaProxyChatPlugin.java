@@ -69,6 +69,10 @@ public final class ViaProxyChatPlugin extends ViaProxyPlugin {
             @Override public boolean sendMessage(String playerName, String message) {
                 return ViaProxyChatPlugin.this.sendPlayerMessage(playerName, message);
             }
+            @Override public boolean sendTitle(String playerName, String title, String subtitle,
+                                               int fadeIn, int stay, int fadeOut) {
+                return ViaProxyChatPlugin.this.sendPlayerTitle(playerName, title, subtitle, fadeIn, stay, fadeOut);
+            }
             @Override public boolean kick(String playerName, String reason) {
                 return ViaProxyChatPlugin.this.kickPlayer(playerName, reason);
             }
@@ -413,6 +417,40 @@ public final class ViaProxyChatPlugin extends ViaProxyPlugin {
         for (Channel channel : ViaProxy.getConnectedClients()) {
             ProxyConnection connection = connection(channel);
             if (connection != null && isPlayer(connection, target)) return sendChat(connection, message);
+        }
+        return false;
+    }
+
+    private boolean sendPlayerTitle(String target, String title, String subtitle,
+                                    int fadeIn, int stay, int fadeOut) {
+        if (target == null || title == null || subtitle == null) return false;
+        for (Channel channel : ViaProxy.getConnectedClients()) {
+            ProxyConnection connection = connection(channel);
+            if (connection == null || !isPlayer(connection, target)
+                    || connection.getC2pConnectionState() != ConnectionState.PLAY
+                    || connection.getP2sConnectionState() != ConnectionState.PLAY) continue;
+            try {
+                UserConnection user = connection.getUserConnection();
+                if (user == null) return false;
+                VersionedPacketTransformer<ClientboundPackets26_3, ?> transformer = getChatTransformer();
+                CompoundTag titleComponent = new CompoundTag();
+                titleComponent.putString("text", title);
+                CompoundTag subtitleComponent = new CompoundTag();
+                subtitleComponent.putString("text", subtitle);
+                boolean sentTitle = transformer.scheduleSend(user, ClientboundPackets26_3.SET_TITLE_TEXT,
+                        packet -> packet.write(Types.TAG, titleComponent));
+                boolean sentSubtitle = transformer.scheduleSend(user, ClientboundPackets26_3.SET_TITLE_SUBTITLE,
+                        packet -> packet.write(Types.TAG, subtitleComponent));
+                boolean sentTimes = transformer.scheduleSend(user, ClientboundPackets26_3.SET_TITLES_ANIMATION, packet -> {
+                    packet.write(Types.VAR_INT, Math.max(0, fadeIn));
+                    packet.write(Types.VAR_INT, Math.max(0, stay));
+                    packet.write(Types.VAR_INT, Math.max(0, fadeOut));
+                });
+                return sentTitle && sentSubtitle && sentTimes;
+            } catch (Throwable error) {
+                System.err.println("[NekoGate] Failed to inject title for " + target + ": " + error);
+                return false;
+            }
         }
         return false;
     }
