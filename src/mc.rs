@@ -225,6 +225,7 @@ mod handshake_tests {
         assert_eq!(next_state_name(handshake.next_state), "转服");
     }
 
+    #[test]
     fn rejects_non_handshake_packet_id() {
         assert!(parse_handshake(&[0x01, 0x00, 0x00]).is_none());
     }
