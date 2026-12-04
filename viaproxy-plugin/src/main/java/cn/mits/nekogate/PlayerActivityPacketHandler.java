@@ -50,6 +50,7 @@ final class PlayerActivityPacketHandler extends PacketHandler {
     private static final Set<PlayerActivityPacketHandler> ACTIVE_HANDLERS = ConcurrentHashMap.newKeySet();
     private final PlayerActivityLogger logger;
     private final NekoGateApiImpl extensionApi;
+    private final int entryPort;
     private final Map<String, String> backendPlayerNames = new ConcurrentHashMap<>();
     private final Map<String, Integer> backendEntityIds = new ConcurrentHashMap<>();
     private final Map<Integer, String> backendEntityNames = new ConcurrentHashMap<>();
@@ -79,6 +80,8 @@ final class PlayerActivityPacketHandler extends PacketHandler {
         super(connection);
         this.logger = logger;
         this.extensionApi = extensionApi;
+        var handshake = connection.getClientHandshakeAddress();
+        this.entryPort = handshake == null ? -1 : handshake.getPort();
         if (this.extensionApi != null) this.extensionApi.openAuthSession(this.authSessionId);
         ACTIVE_HANDLERS.add(this);
     }
@@ -209,7 +212,7 @@ final class PlayerActivityPacketHandler extends PacketHandler {
                 this.joinedAt = Instant.now();
                 logLoginDiagnostic("LOGIN_ACCEPTED", "server profile established; packets=" + this.loginDiagnosticPackets
                         + " bytes=" + this.loginDiagnosticBytes);
-                publish(new NekoGateEvents.PlayerJoin(Instant.now(), apiPlayer()));
+                publish(new NekoGateEvents.PlayerJoin(Instant.now(), apiPlayer(), this.entryPort));
                 logJoinIfReady();
             }
         }
