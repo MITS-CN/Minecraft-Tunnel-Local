@@ -162,6 +162,7 @@ pub fn next_state_name(ns: i32) -> &'static str {
     match ns {
         1 => "状态查询",
         2 => "登录",
+        3 => "转服",
         _ => "未知",
     }
 }
@@ -213,7 +214,6 @@ mod handshake_tests {
     }
 
     #[test]
-    #[test]
     fn parses_transfer_handshake_intention() {
         // Transfer intention 3 is used by Minecraft 1.20.5+ after a Transfer packet.
         let payload = [
@@ -225,6 +225,7 @@ mod handshake_tests {
         assert_eq!(next_state_name(handshake.next_state), "转服");
     }
 
+    #[test]
     fn rejects_non_handshake_packet_id() {
         assert!(parse_handshake(&[0x01, 0x00, 0x00]).is_none());
     }
