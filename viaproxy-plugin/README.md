@@ -1,4 +1,8 @@
-# NekoGate ViaProxy chat plugin
+# NekoGate ViaProxy plugin
+
+This project builds the NekoGate management, chat, audit, authentication, and Java extension plugin. The optional Login-Hall lobby is a separate ViaProxy plugin maintained in [XD1137/Login-Hall](https://github.com/XD1137/Login-Hall); it is not bundled into this JAR.
+
+NekoProxy does not require Login-Hall. Its second TCP entry point is disabled by default and is enabled only with `--game-listen`. If Login-Hall is not installed and that option is omitted, NekoProxy keeps its original single-listener behavior.
 
 The plugin receives local NekoGate console messages and sends a Minecraft 1.19.1-base System Chat packet through ViaVersion's VersionedPacketTransformer. ViaVersion performs client-version translation; Rust no longer guesses packet IDs or chat encodings.
 
