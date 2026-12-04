@@ -43,7 +43,7 @@ Join and leave events include the last observed dimension, X/Y/Z coordinates, an
 Chat messages are stored verbatim, and command entries represent commands observed at the proxy rather than confirmed backend execution. Backend player-chat entries use the sender UUID because the clientbound player-chat packet does not carry a plain sender-name field. Protect the log file and establish an appropriate retention policy.
 
 
-## Java Extension API (API v1.1)
+## Java Extension API (API v1.6)
 
 NekoGate can load trusted third-party Java extensions from:
 
