@@ -266,3 +266,16 @@ cargo run --release -- --log-level DEBUG
 ## 许可证
 
 请以仓库中的许可证文件为准。ViaProxy、ViaVersion、Minecraft 及其相关商标和项目归各自权利人所有；本项目不代表 Mojang 或 Microsoft。
+
+
+## Login-Hall 内置大厅插件
+
+登录大厅是独立的 ViaProxy 插件，源码位于 [XD1137/Login-Hall](https://github.com/XD1137/Login-Hall)，不会混入本仓库的 NekoGate 插件工程。
+
+构建 Login-Hall 后，将 `login-hall-plugin.jar` 放入 NekoProxy 运行目录的 `plugins/` 文件夹。安装该插件时，ViaProxy 运行环境需要 **Java 25 或更高版本**。
+
+默认入口：
+- `25565`：大厅入口，由 Login-Hall 插件路由到内嵌 Minestom 世界。
+- `25566`：正式游戏入口，路由到 NekoProxy 配置的后端服务器。
+
+可通过 `--game-listen 0.0.0.0:25566` 修改第二个入口。两个端口都应转发到同一个 NekoProxy 实例。地图、出生点和插件配置请查看 Login-Hall 仓库说明。
