@@ -437,16 +437,16 @@ public final class ViaProxyChatPlugin extends ViaProxyPlugin {
                 titleComponent.putString("text", title);
                 CompoundTag subtitleComponent = new CompoundTag();
                 subtitleComponent.putString("text", subtitle);
-                boolean sentTitle = transformer.scheduleSend(user, ClientboundPackets26_3.SET_TITLE_TEXT,
-                        packet -> packet.write(Types.TAG, titleComponent));
-                boolean sentSubtitle = transformer.scheduleSend(user, ClientboundPackets26_3.SET_SUBTITLE_TEXT,
-                        packet -> packet.write(Types.TAG, subtitleComponent));
                 boolean sentTimes = transformer.scheduleSend(user, ClientboundPackets26_3.SET_TITLES_ANIMATION, packet -> {
                     packet.write(Types.INT, Math.max(0, fadeIn));
                     packet.write(Types.INT, Math.max(0, stay));
                     packet.write(Types.INT, Math.max(0, fadeOut));
                 });
-                return sentTitle && sentSubtitle && sentTimes;
+                boolean sentTitle = transformer.scheduleSend(user, ClientboundPackets26_3.SET_TITLE_TEXT,
+                        packet -> packet.write(Types.TAG, titleComponent));
+                boolean sentSubtitle = transformer.scheduleSend(user, ClientboundPackets26_3.SET_SUBTITLE_TEXT,
+                        packet -> packet.write(Types.TAG, subtitleComponent));
+                return sentTimes && sentTitle && sentSubtitle;
             } catch (Throwable error) {
                 System.err.println("[NekoGate] Failed to inject title for " + target + ": " + error);
                 return false;
