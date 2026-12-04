@@ -162,6 +162,7 @@ pub fn next_state_name(ns: i32) -> &'static str {
     match ns {
         1 => "状态查询",
         2 => "登录",
+        3 => "转服",
         _ => "未知",
     }
 }
@@ -212,7 +213,6 @@ mod handshake_tests {
         assert_eq!(handshake.next_state, 2);
     }
 
-    #[test]
     #[test]
     fn parses_transfer_handshake_intention() {
         // Transfer intention 3 is used by Minecraft 1.20.5+ after a Transfer packet.
