@@ -351,23 +351,30 @@ final class PlayerActivityPacketHandler extends PacketHandler {
         ByteBuf input = Unpooled.wrappedBuffer(data);
         ByteBuf output = Unpooled.buffer(data.length + 128);
         try {
-            int actions = input.readUnsignedByte();
+            int originalActions = input.readUnsignedByte();
+            int actions = originalActions | 0x20; // Always include UPDATE_DISPLAY_NAME.
+            int countStart = input.readerIndex();
             int count = PacketTypes.readVarInt(input);
             if (count < 0 || count > 4096) return data;
-            copyConsumed(input, output, 0);
+
+            // The action mask applies to every entry in the packet. Adding the
+            // display-name bit therefore requires one optional component per entry,
+            // including null for players without a configured override.
+            output.writeByte(actions);
+            copyConsumed(input, output, countStart);
+
             for (int i = 0; i < count; i++) {
                 int fieldStart = input.readerIndex();
                 UUID playerId = PacketTypes.readUuid(input);
                 copyConsumed(input, output, fieldStart);
 
-                if ((actions & 0x01) != 0) {
+                if ((originalActions & 0x01) != 0) {
                     fieldStart = input.readerIndex();
                     String username = PacketTypes.readString(input, 16);
                     if (username != null && !username.isBlank()) {
                         this.backendPlayerNames.put(playerId.toString(), username);
                     }
-                    // GameProfile.name is the real backend username. Never rewrite it:
-                    // command suggestions and commands such as /tell use this identity.
+                    // Keep the authenticated GameProfile name unchanged.
                     copyConsumed(input, output, fieldStart);
 
                     fieldStart = input.readerIndex();
@@ -380,7 +387,7 @@ final class PlayerActivityPacketHandler extends PacketHandler {
                     }
                     copyConsumed(input, output, fieldStart);
                 }
-                if ((actions & 0x02) != 0) {
+                if ((originalActions & 0x02) != 0) {
                     fieldStart = input.readerIndex();
                     if (input.readBoolean()) {
                         PacketTypes.readUuid(input);
@@ -390,46 +397,46 @@ final class PlayerActivityPacketHandler extends PacketHandler {
                     }
                     copyConsumed(input, output, fieldStart);
                 }
-                if ((actions & 0x04) != 0) {
+                if ((originalActions & 0x04) != 0) {
                     fieldStart = input.readerIndex();
                     PacketTypes.readVarInt(input);
                     copyConsumed(input, output, fieldStart);
                 }
-                if ((actions & 0x08) != 0) {
+                if ((originalActions & 0x08) != 0) {
                     fieldStart = input.readerIndex();
                     input.readBoolean();
                     copyConsumed(input, output, fieldStart);
                 }
-                if ((actions & 0x10) != 0) {
+                if ((originalActions & 0x10) != 0) {
                     fieldStart = input.readerIndex();
                     PacketTypes.readVarInt(input);
                     copyConsumed(input, output, fieldStart);
                 }
-                if ((actions & 0x20) != 0) {
+
+                String username = this.backendPlayerNames.get(playerId.toString());
+                Tag configuredDisplayName = configuredTabDisplayName(username);
+                if ((originalActions & 0x20) != 0) {
                     fieldStart = input.readerIndex();
                     if (protocolVersion == ProtocolVersion.v1_21_11.getVersion()) {
                         Types.TRUSTED_OPTIONAL_TAG.read(input);
                     } else {
                         Types.OPTIONAL_TAG.read(input);
                     }
-                    String username = this.backendPlayerNames.get(playerId.toString());
-                    if (username != null && this.extensionApi.displayNames().find(username).isPresent()) {
-                        Tag displayName = toTag(this.extensionApi.displayNames().tabName(username));
-                        if (protocolVersion == ProtocolVersion.v1_21_11.getVersion()) {
-                            Types.TRUSTED_OPTIONAL_TAG.write(output, displayName);
-                        } else {
-                            Types.OPTIONAL_TAG.write(output, displayName);
-                        }
+                    if (configuredDisplayName != null) {
+                        writeOptionalDisplayName(output, protocolVersion, configuredDisplayName);
                     } else {
                         copyConsumed(input, output, fieldStart);
                     }
+                } else {
+                    writeOptionalDisplayName(output, protocolVersion, configuredDisplayName);
                 }
-                if ((actions & 0x40) != 0) {
+
+                if ((originalActions & 0x40) != 0) {
                     fieldStart = input.readerIndex();
                     PacketTypes.readVarInt(input);
                     copyConsumed(input, output, fieldStart);
                 }
-                if ((actions & 0x80) != 0) {
+                if ((originalActions & 0x80) != 0) {
                     fieldStart = input.readerIndex();
                     input.readBoolean();
                     copyConsumed(input, output, fieldStart);
@@ -445,6 +452,21 @@ final class PlayerActivityPacketHandler extends PacketHandler {
         } finally {
             input.release();
             output.release();
+        }
+    }
+
+    private Tag configuredTabDisplayName(String username) {
+        if (username == null || username.isBlank() || this.extensionApi == null) return null;
+        var displayName = this.extensionApi.displayNames().find(username).orElse(null);
+        return displayName == null ? null : toTag(Component.join(
+                displayName.prefix(), displayName.name(), displayName.suffix()));
+    }
+
+    private static void writeOptionalDisplayName(ByteBuf output, int protocolVersion, Tag displayName) {
+        if (protocolVersion == ProtocolVersion.v1_21_11.getVersion()) {
+            Types.TRUSTED_OPTIONAL_TAG.write(output, displayName);
+        } else {
+            Types.OPTIONAL_TAG.write(output, displayName);
         }
     }
 
@@ -555,6 +577,9 @@ final class PlayerActivityPacketHandler extends PacketHandler {
 
             this.backendEntityIds.put(playerId.toString(), entityId);
             this.backendEntityNames.put(entityId, username);
+            System.out.println("[NekoGate][HEAD-NAME] tracked player=" + username
+                    + " entityId=" + entityId
+                    + " backendProtocol=" + this.proxyConnection.getServerVersion().getVersion());
             queuePlayerHeadName(entityId, username);
         } catch (RuntimeException ignored) {
             // Unknown or malformed spawn packets must not affect forwarding.
@@ -663,8 +688,14 @@ final class PlayerActivityPacketHandler extends PacketHandler {
             }
 
             if (sent) {
-                if (displayName == null) this.overriddenHeadNameEntities.remove(entityId);
-                else this.overriddenHeadNameEntities.add(entityId);
+                if (displayName == null) {
+                    this.overriddenHeadNameEntities.remove(entityId);
+                } else if (this.overriddenHeadNameEntities.add(entityId)) {
+                    System.out.println("[NekoGate][HEAD-NAME] injected player=" + username
+                            + " entityId=" + entityId
+                            + " backendProtocol=" + serverProtocol
+                            + " clientProtocol=" + this.proxyConnection.getClientVersion().getVersion());
+                }
             } else {
                 System.err.println("[NekoGate][HEAD-NAME] ViaVersion cancelled custom-name packet for entity " + entityId);
             }
