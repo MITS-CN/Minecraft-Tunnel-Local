@@ -16,6 +16,7 @@ use logger::Logger;
 use proxy::Players;
 
 const DEFAULT_LISTEN: &str = "0.0.0.0:25565";
+const DEFAULT_GAME_LISTEN: &str = "0.0.0.0:25566";
 const DEFAULT_TARGET: &str = "shiguangxu.minecraft.momeow.top:20226";
 const DEFAULT_MOTD: &str = "\u{00A7}8[\u{00A7}r \u{00A7}l\u{00A7}cS\u{00A7}6h\u{00A7}ei\u{00A7}aG\u{00A7}bu\u{00A7}9a\u{00A7}dn\u{00A7}5g\u{00A7}cX\u{00A7}bu\u{00A7}r \u{00A7}8] \u{00A7}f时光墟 \u{00A7}8| \u{00A7}7shiguangxu.minecraft.momeow.top";
 
@@ -34,6 +35,7 @@ NekoProxy  ·  powered by Rust + ViaProxy
 
 struct Args {
     listen: String,
+    game_listen: String,
     target: String,
     motd: String,
     lan_ip: Option<String>,
@@ -46,6 +48,7 @@ fn parse_args() -> Args {
     let args: Vec<String> = std::env::args().collect();
     let mut a = Args {
         listen: DEFAULT_LISTEN.to_string(),
+        game_listen: DEFAULT_GAME_LISTEN.to_string(),
         target: DEFAULT_TARGET.to_string(),
         motd: DEFAULT_MOTD.to_string(),
         lan_ip: None,
@@ -58,6 +61,7 @@ fn parse_args() -> Args {
     while i < args.len() {
         match args[i].as_str() {
             "--listen" if i + 1 < args.len() => { a.listen = args[i + 1].clone(); i += 2; }
+            "--game-listen" if i + 1 < args.len() => { a.game_listen = args[i + 1].clone(); i += 2; }
             "--target" if i + 1 < args.len() => { a.target = args[i + 1].clone(); i += 2; }
             "--motd" if i + 1 < args.len() => { a.motd = args[i + 1].clone(); i += 2; }
             "--lan-ip" if i + 1 < args.len() => { a.lan_ip = Some(args[i + 1].clone()); i += 2; }
@@ -113,7 +117,7 @@ fn main() {
     ));
     logger.info(&format!("日志文件 {}", log_file.display()));
     logger.info(&format!("数据目录 {}", data_dir.display()));
-    logger.info(&format!("监听 {}:{} -> 目标 {}:{}", l_host, l_port, t_host, t_port));
+    logger.info(&format!("大厅入口监听 {}:{}；游戏入口监听 {} -> 正式服 {}:{}", l_host, l_port, a.game_listen, t_host, t_port));
 
     if !a.no_broadcast {
         logger.info(&format!(
@@ -257,36 +261,49 @@ fn main() {
     }
     traffic::start_reporter(logger.clone(), 60);
 
-    // ---------- TCP 代理主循环（转发到 ViaProxy） ----------
+    // ---------- TCP 代理入口（大厅 / 正式游戏，共用 ViaProxy） ----------
     let listener = match std::net::TcpListener::bind(format!("{}:{}", l_host, l_port)) {
         Ok(l) => l,
         Err(e) => {
-            logger.error(&format!("绑定 {}:{} 失败: {}", l_host, l_port, e));
+            logger.error(&format!("绑定大厅入口 {}:{} 失败: {}", l_host, l_port, e));
             return;
         }
     };
+    let game_listener = match std::net::TcpListener::bind(&a.game_listen) {
+        Ok(l) => l,
+        Err(e) => {
+            logger.error(&format!("绑定游戏入口 {} 失败: {}", a.game_listen, e));
+            return;
+        }
+    };
+    logger.info(&format!("大厅入口 {}:{}；游戏入口 {}", l_host, l_port, a.game_listen));
     logger.info(&util::pick_text(&logger.texts().ready_msgs));
 
-    // 将监听器设为非阻塞，以便响应 Ctrl+C
+    // Both public listeners share one ViaProxy frontend. The Login-Hall plugin
+    // selects the backend from the original client handshake port.
     listener.set_nonblocking(true).unwrap();
+    game_listener.set_nonblocking(true).unwrap();
 
     while running.load(Ordering::SeqCst) {
-        match listener.accept() {
-            Ok((client, _)) => {
-                let viaproxy_host = viaproxy_host.clone();
-                let viaproxy_port = a.viaproxy_port;
-                let players = players.clone();
-                let logger = logger.clone();
-                std::thread::spawn(move || {
-                    proxy::handle_client(client, viaproxy_host, viaproxy_port, players, logger);
-                });
+        let mut accepted_any = false;
+        for entry in [&listener, &game_listener] {
+            match entry.accept() {
+                Ok((client, _)) => {
+                    accepted_any = true;
+                    let viaproxy_host = viaproxy_host.clone();
+                    let viaproxy_port = a.viaproxy_port;
+                    let players = players.clone();
+                    let logger = logger.clone();
+                    std::thread::spawn(move || {
+                        proxy::handle_client(client, viaproxy_host, viaproxy_port, players, logger);
+                    });
+                }
+                Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
+                Err(e) => logger.error(&format!("Accept 错误: {}", e)),
             }
-            Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                std::thread::sleep(std::time::Duration::from_millis(100));
-            }
-            Err(e) => {
-                logger.error(&format!("Accept 错误: {}", e));
-            }
+        }
+        if !accepted_any {
+            std::thread::sleep(std::time::Duration::from_millis(50));
         }
     }
 
