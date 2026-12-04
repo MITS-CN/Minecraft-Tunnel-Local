@@ -89,7 +89,8 @@ cargo build --release
 
 | 参数 | 默认值 | 说明 |
 | --- | --- | --- |
-| `--listen` | `0.0.0.0:25565` | NekoProxy 对 Minecraft 客户端开放的主监听地址 |\n| `--game-listen` | 未启用 | 可选的第二个游戏入口；启用 Login-Hall 时可设为 `0.0.0.0:25566` |
+| `--listen` | `0.0.0.0:25565` | NekoProxy 对 Minecraft 客户端开放的主监听地址 |
+| `--game-listen` | 未启用 | 可选的第二个游戏入口；启用 Login-Hall 时可设为 `0.0.0.0:25566` |
 | `--target` | `shiguangxu.minecraft.momeow.top:20226` | 后端 Minecraft 服务器地址 |
 | `--motd` | 内置时光墟 MOTD | 局域网发现广播使用的 MOTD |
 | `--lan-ip` | 未指定 | 指定用于 UDP 局域网发现的本机 IP |
