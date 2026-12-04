@@ -17,6 +17,7 @@ import com.viaversion.viaversion.api.protocol.packet.VersionedPacketTransformer;
 import com.viaversion.viaversion.api.protocol.version.ProtocolVersion;
 import com.viaversion.viaversion.api.type.types.version.VersionedTypes;
 import com.viaversion.viaversion.protocols.v26_2to26_3.packet.ClientboundPackets26_3;
+import com.viaversion.viaversion.protocols.v1_21_9to1_21_11.packet.ClientboundPackets1_21_11;
 import net.raphimc.netminecraft.constants.ConnectionState;
 import net.raphimc.netminecraft.constants.MCPackets;
 import net.raphimc.netminecraft.constants.MCVersion;
@@ -178,10 +179,11 @@ final class PlayerActivityPacketHandler extends PacketHandler {
                         unknown.data, this.extensionApi.visibleCommands(apiPlayer()));
                 if (rewritten != unknown.data) unknown.data = rewritten;
             }
-            if (serverProtocol >= MCVersion.v26_3) {
+            if (serverProtocol == ProtocolVersion.v1_21_11.getVersion()
+                    || serverProtocol >= MCVersion.v26_3) {
                 if (type == MCPackets.S2C_PLAYER_INFO_UPDATE) {
-                    updateBackendPlayerNames(unknown.data);
-                    unknown.data = rewritePlayerInfoUpdate(unknown.data);
+                    updateBackendPlayerNames(unknown.data, serverProtocol);
+                    unknown.data = rewritePlayerInfoUpdate(unknown.data, serverProtocol);
                 } else if (type == MCPackets.S2C_PLAYER_INFO_REMOVE) {
                     removeBackendPlayerNames(unknown.data);
                 } else if (type == MCPackets.S2C_ADD_ENTITY) {
@@ -206,11 +208,18 @@ final class PlayerActivityPacketHandler extends PacketHandler {
             }
         }
 
-        if (!this.joined.get() && packet.getClass().getSimpleName().contains("LoginGameProfile")) {
+        // Publish only after both sides have entered PLAY. Depending on the
+        // ViaProxy login path, the decoded login-success packet class is not a
+        // stable signal (and may not pass through this handler at all). The first
+        // backend PLAY packet is a protocol-independent point where the profile
+        // is available and PlayerService can safely send chat/title packets.
+        if (!this.joined.get()
+                && this.proxyConnection.getC2pConnectionState() == ConnectionState.PLAY
+                && this.proxyConnection.getP2sConnectionState() == ConnectionState.PLAY) {
             String player = playerName();
             if (player != null && this.joined.compareAndSet(false, true)) {
                 this.joinedAt = Instant.now();
-                logLoginDiagnostic("LOGIN_ACCEPTED", "server profile established; packets=" + this.loginDiagnosticPackets
+                logLoginDiagnostic("LOGIN_ACCEPTED", "both directions entered PLAY; packets=" + this.loginDiagnosticPackets
                         + " bytes=" + this.loginDiagnosticBytes);
                 publish(new NekoGateEvents.PlayerJoin(Instant.now(), apiPlayer(), this.entryPort));
                 logJoinIfReady();
@@ -278,10 +287,10 @@ final class PlayerActivityPacketHandler extends PacketHandler {
 
 
     /**
-     * Minecraft 26.3 player_info_update: action flags (byte), entry count,
+     * 1.21.11 and 26.3 player_info_update: action flags (byte), entry count,
      * then UUID and the payloads selected by each action bit in ordinal order.
      */
-    private void updateBackendPlayerNames(byte[] data) {
+    private void updateBackendPlayerNames(byte[] data, int protocolVersion) {
         if (data == null || data.length == 0) return;
         ByteBuf buffer = Unpooled.wrappedBuffer(data);
         try {
@@ -315,7 +324,13 @@ final class PlayerActivityPacketHandler extends PacketHandler {
                 if ((actions & 0x04) != 0) PacketTypes.readVarInt(buffer); // Game mode
                 if ((actions & 0x08) != 0) buffer.readBoolean(); // Listed
                 if ((actions & 0x10) != 0) PacketTypes.readVarInt(buffer); // Latency
-                if ((actions & 0x20) != 0) Types.OPTIONAL_TAG.read(buffer); // Display name component
+                if ((actions & 0x20) != 0) {
+                    if (protocolVersion == ProtocolVersion.v1_21_11.getVersion()) {
+                        Types.TRUSTED_OPTIONAL_TAG.read(buffer);
+                    } else {
+                        Types.OPTIONAL_TAG.read(buffer);
+                    }
+                } // Display name component
                 if ((actions & 0x40) != 0) PacketTypes.readVarInt(buffer); // List order
                 if ((actions & 0x80) != 0) buffer.readBoolean(); // Show hat
             }
@@ -331,7 +346,7 @@ final class PlayerActivityPacketHandler extends PacketHandler {
      * display-name component used by the player list. UUIDs, skin properties, chat
      * sessions, and all unrelated fields are preserved for ViaVersion translation.
      */
-    private byte[] rewritePlayerInfoUpdate(byte[] data) {
+    private byte[] rewritePlayerInfoUpdate(byte[] data, int protocolVersion) {
         if (data == null || data.length == 0 || this.extensionApi == null) return data;
         ByteBuf input = Unpooled.wrappedBuffer(data);
         ByteBuf output = Unpooled.buffer(data.length + 128);
@@ -392,11 +407,19 @@ final class PlayerActivityPacketHandler extends PacketHandler {
                 }
                 if ((actions & 0x20) != 0) {
                     fieldStart = input.readerIndex();
-                    Types.OPTIONAL_TAG.read(input);
+                    if (protocolVersion == ProtocolVersion.v1_21_11.getVersion()) {
+                        Types.TRUSTED_OPTIONAL_TAG.read(input);
+                    } else {
+                        Types.OPTIONAL_TAG.read(input);
+                    }
                     String username = this.backendPlayerNames.get(playerId.toString());
                     if (username != null && this.extensionApi.displayNames().find(username).isPresent()) {
                         Tag displayName = toTag(this.extensionApi.displayNames().tabName(username));
-                        Types.OPTIONAL_TAG.write(output, displayName);
+                        if (protocolVersion == ProtocolVersion.v1_21_11.getVersion()) {
+                            Types.TRUSTED_OPTIONAL_TAG.write(output, displayName);
+                        } else {
+                            Types.OPTIONAL_TAG.write(output, displayName);
+                        }
                     } else {
                         copyConsumed(input, output, fieldStart);
                     }
@@ -518,8 +541,8 @@ final class PlayerActivityPacketHandler extends PacketHandler {
 
     /**
      * Tracks backend player entity IDs without changing their GameProfile names.
-     * In 26.3 player entities are spawned through Add Entity, which carries the
-     * same UUID that was announced in Player Info Update.
+     * In 1.21.11 and 26.3 player entities are spawned through Add Entity, which
+     * carries the same UUID that was announced in Player Info Update.
      */
     private void trackPlayerEntity(byte[] data) {
         if (data == null || data.length == 0 || this.extensionApi == null) return;
@@ -558,16 +581,30 @@ final class PlayerActivityPacketHandler extends PacketHandler {
         }
     }
 
-    private static volatile VersionedPacketTransformer<ClientboundPackets26_3, ?> headNameTransformer;
+    private static volatile VersionedPacketTransformer<ClientboundPackets1_21_11, ?> headNameTransformer1_21_11;
+    private static volatile VersionedPacketTransformer<ClientboundPackets26_3, ?> headNameTransformer26_3;
 
-    private static VersionedPacketTransformer<ClientboundPackets26_3, ?> headNameTransformer() {
-        VersionedPacketTransformer<ClientboundPackets26_3, ?> current = headNameTransformer;
+    private static VersionedPacketTransformer<ClientboundPackets1_21_11, ?> headNameTransformer1_21_11() {
+        VersionedPacketTransformer<ClientboundPackets1_21_11, ?> current = headNameTransformer1_21_11;
         if (current == null) synchronized (PlayerActivityPacketHandler.class) {
-            current = headNameTransformer;
+            current = headNameTransformer1_21_11;
+            if (current == null) {
+                current = Via.getManager().getProtocolManager().createPacketTransformer(
+                        ProtocolVersion.v1_21_11, ClientboundPackets1_21_11.class, null);
+                headNameTransformer1_21_11 = current;
+            }
+        }
+        return current;
+    }
+
+    private static VersionedPacketTransformer<ClientboundPackets26_3, ?> headNameTransformer26_3() {
+        VersionedPacketTransformer<ClientboundPackets26_3, ?> current = headNameTransformer26_3;
+        if (current == null) synchronized (PlayerActivityPacketHandler.class) {
+            current = headNameTransformer26_3;
             if (current == null) {
                 current = Via.getManager().getProtocolManager().createPacketTransformer(
                         ProtocolVersion.v26_3, ClientboundPackets26_3.class, null);
-                headNameTransformer = current;
+                headNameTransformer26_3 = current;
             }
         }
         return current;
@@ -596,22 +633,35 @@ final class PlayerActivityPacketHandler extends PacketHandler {
                 return;
             }
 
-            // A null optional component and false visibility restore the vanilla
-            // player label when an override is removed from the configuration.
+            // The metadata IDs and serializer IDs are versioned. Build the packet
+            // using the backend protocol so ViaVersion translates it from the
+            // correct server-side representation to each connected client version.
             CompoundTag component = displayName == null ? null : toTag(Component.join(
                     displayName.prefix(), displayName.name(), displayName.suffix()));
-            var metadata = List.of(
-                    new EntityData(2, VersionedTypes.V26_3.entityDataTypes().byId(6), component),
-                    new EntityData(3, VersionedTypes.V26_3.entityDataTypes().byId(8), displayName != null)
-            );
+            int serverProtocol = this.proxyConnection.getServerVersion().getVersion();
+            boolean sent;
+            if (serverProtocol == ProtocolVersion.v1_21_11.getVersion()) {
+                var metadata = List.of(
+                        new EntityData(2, VersionedTypes.V1_21_11.entityDataTypes().byId(6), component),
+                        new EntityData(3, VersionedTypes.V1_21_11.entityDataTypes().byId(8), displayName != null)
+                );
+                sent = headNameTransformer1_21_11().scheduleSend(
+                        user, ClientboundPackets1_21_11.SET_ENTITY_DATA, packet -> {
+                            packet.write(Types.VAR_INT, entityId);
+                            packet.write(VersionedTypes.V1_21_11.entityDataList(), metadata);
+                        });
+            } else {
+                var metadata = List.of(
+                        new EntityData(2, VersionedTypes.V26_3.entityDataTypes().byId(6), component),
+                        new EntityData(3, VersionedTypes.V26_3.entityDataTypes().byId(8), displayName != null)
+                );
+                sent = headNameTransformer26_3().scheduleSend(
+                        user, ClientboundPackets26_3.SET_ENTITY_DATA, packet -> {
+                            packet.write(Types.VAR_INT, entityId);
+                            packet.write(VersionedTypes.V26_3.entityDataList(), metadata);
+                        });
+            }
 
-            // Build the packet in the backend's 26.3 format and let ViaVersion
-            // translate its packet ID, metadata serializer IDs, and component
-            // representation for this individual client (including 1.20.1).
-            boolean sent = headNameTransformer().scheduleSend(user, ClientboundPackets26_3.SET_ENTITY_DATA, packet -> {
-                packet.write(Types.VAR_INT, entityId);
-                packet.write(VersionedTypes.V26_3.entityDataList(), metadata);
-            });
             if (sent) {
                 if (displayName == null) this.overriddenHeadNameEntities.remove(entityId);
                 else this.overriddenHeadNameEntities.add(entityId);
