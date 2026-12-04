@@ -18,6 +18,7 @@ import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
+import java.util.function.BiConsumer;
 
 /** Independent NekoGate account store; it never reads or changes backend login state. */
 final class NekoGateAuthService implements NekoGateAPI.AuthenticationService, AutoCloseable {
@@ -34,6 +35,7 @@ final class NekoGateAuthService implements NekoGateAPI.AuthenticationService, Au
     private final Map<String, String> accountSessions = new ConcurrentHashMap<>();
     private final Map<String, Long> lastAttempts = new ConcurrentHashMap<>();
     private final ThreadPoolExecutor workers;
+    private volatile BiConsumer<NekoGateAPI.Player, Consumer<String>> startHandler;
     private final AtomicBoolean closed = new AtomicBoolean();
     private final Properties config = new Properties();
     private final ThreadLocal<AuthTiming> activeTiming = new ThreadLocal<>();
@@ -110,6 +112,10 @@ final class NekoGateAuthService implements NekoGateAPI.AuthenticationService, Au
         }
     }
 
+    void setStartHandler(BiConsumer<NekoGateAPI.Player, Consumer<String>> handler) {
+        this.startHandler = handler;
+    }
+
     boolean handleCommand(NekoGateAPI.Player player, String input, String sessionId, Consumer<String> reply) {
         if (player == null || player.name() == null || input == null || sessionId == null) return false;
         if (!this.activeConnections.contains(sessionId)) return false;
@@ -143,7 +149,15 @@ final class NekoGateAuthService implements NekoGateAPI.AuthenticationService, Au
             }
             case "status" -> send.accept(isAuthenticated(sessionId)
                     ? "§aNekoGate account: authenticated" : "§eNekoGate account: not authenticated");
-            case "help" -> send.accept("§eNekoGate: /ng register <account> <password> <confirm>, /ng login <account> <password>, /ng logout, /ng changepassword <old> <new>, /ng status");
+            case "start" -> {
+                if (!args.isEmpty()) send.accept("§eUsage: /ng start");
+                else {
+                    BiConsumer<NekoGateAPI.Player, Consumer<String>> handler = this.startHandler;
+                    if (handler == null) send.accept("§cThe embedded lobby is not available.");
+                    else handler.accept(player, send);
+                }
+            }
+            case "help" -> send.accept("§eNekoGate: /ng register <account> <password> <confirm>, /ng login <account> <password>, /ng logout, /ng changepassword <old> <new>, /ng status, /ng start");
             default -> send.accept("§eUnknown NekoGate subcommand. Use /ng for help.");
         }
         return true;

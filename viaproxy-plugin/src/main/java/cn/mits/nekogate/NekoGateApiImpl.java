@@ -51,7 +51,7 @@ final class NekoGateApiImpl implements NekoGateAPI {
 
     Map<String, List<String>> visibleCommands(NekoGateAPI.Player player) {
         Map<String, List<String>> visible = new java.util.TreeMap<>(this.commands.visibleCommands(player));
-        visible.put("ng", List.of("changepassword", "login", "logout", "register", "status"));
+        visible.put("ng", List.of("changepassword", "login", "logout", "register", "start", "status"));
         return Map.copyOf(visible);
     }
     boolean dispatchCommand(NekoGateAPI.Player player, String input, String sessionId) {

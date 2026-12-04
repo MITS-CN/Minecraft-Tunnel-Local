@@ -2,7 +2,7 @@ plugins { id 'java' }
 group = 'cn.mits'
 version = '1.1.0'
 
-// Compile against Java 17 APIs without requiring a separate JDK 17 toolchain.
+// Minestom 1.21.11 requires Java 25 at runtime and compile time.
 repositories {
     mavenCentral()
     maven { name = 'ViaVersion'; url = 'https://repo.viaversion.com/everything' }
@@ -14,11 +14,13 @@ dependencies {
     // Bundle SQLite JDBC and its native libraries so the plugin is self-contained.
     implementation('org.xerial:sqlite-jdbc:3.50.3.0')
     implementation('org.bouncycastle:bcprov-jdk18on:1.81')
+    // Embedded lobby server; keep this pinned to Minecraft Java 1.21.11.
+    implementation('net.minestom:minestom:2026.05.17-1.21.11')
 }
 
 tasks.withType(JavaCompile).configureEach {
     options.encoding = 'UTF-8'
-    options.release = 17
+    options.release = 25
 }
 
 jar {

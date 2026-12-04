@@ -15,6 +15,9 @@ import net.raphimc.netminecraft.constants.ConnectionState;
 import net.raphimc.viaproxy.ViaProxy;
 import net.raphimc.viaproxy.plugins.ViaProxyPlugin;
 import net.raphimc.viaproxy.plugins.events.ConnectEvent;
+import net.raphimc.viaproxy.plugins.events.PreConnectEvent;
+import com.google.common.net.HostAndPort;
+import net.raphimc.netminecraft.packet.impl.play.S2CPlayTransferPacket;
 import net.lenni0451.lambdaevents.EventHandler;
 import net.raphimc.viaproxy.proxy.session.ProxyConnection;
 import cn.mits.nekogate.api.NekoGateAPI;
@@ -48,6 +51,7 @@ public final class ViaProxyChatPlugin extends ViaProxyPlugin {
     private volatile NekoGateExtensionLoader extensionLoader;
     private volatile NekoGateAuthService authService;
     private volatile NekoGatePermissionManager permissionManager;
+    private volatile LobbyServer lobbyServer;
 
     @Override
     public void onEnable() {
@@ -55,6 +59,13 @@ public final class ViaProxyChatPlugin extends ViaProxyPlugin {
         this.activityLogger = new PlayerActivityLogger(dataDirectory);
         openDatabase();
         this.authService = new NekoGateAuthService(dataDirectory.resolve("auth.sqlite3"), dataDirectory.resolve("auth.properties"));
+        try {
+            this.lobbyServer = LobbyServer.start(dataDirectory);
+            this.authService.setStartHandler(this::startGame);
+            ViaProxy.EVENT_MANAGER.register(new LobbyListener());
+        } catch (IOException error) {
+            throw new IllegalStateException("[NekoGate] Embedded lobby startup failed. Check plugins/NekoGate/lobby.properties and the world at plugins/NekoGate/lobby/world.", error);
+        }
         this.extensionEvents = new NekoGateEventBus();
         NekoGatePermissionManager permissions = new NekoGatePermissionManager(dataDirectory.resolve("permissions.properties"));
         this.permissionManager = permissions;
@@ -110,6 +121,8 @@ public final class ViaProxyChatPlugin extends ViaProxyPlugin {
         if (loader != null) loader.close();
         NekoGateAuthService auth = this.authService;
         if (auth != null) auth.close();
+        LobbyServer lobby = this.lobbyServer;
+        if (lobby != null) lobby.close();
         NekoGateEventBus events = this.extensionEvents;
         if (events != null) events.clear();
         closeDatabase();
@@ -534,6 +547,67 @@ public final class ViaProxyChatPlugin extends ViaProxyPlugin {
         }
         return current;
     }
+    private void startGame(NekoGateAPI.Player player, java.util.function.Consumer<String> reply) {
+        if (player == null || player.name() == null) {
+            reply.accept("§cCould not identify your player session.");
+            return;
+        }
+        LobbyServer lobby = this.lobbyServer;
+        if (lobby == null) {
+            reply.accept("§cThe embedded lobby is not available.");
+            return;
+        }
+        ProxyConnection match = null;
+        for (Channel channel : ViaProxy.getConnectedClients()) {
+            ProxyConnection candidate = connection(channel);
+            if (candidate == null || candidate.getGameProfile() == null) continue;
+            var profile = candidate.getGameProfile();
+            boolean sameUuid = player.uuid() != null && player.uuid().equals(profile.getId());
+            boolean sameName = profile.getName() != null && profile.getName().equalsIgnoreCase(player.name());
+            if (sameUuid || sameName) {
+                match = candidate;
+                break;
+            }
+        }
+        if (match == null || match.getC2pConnectionState() != ConnectionState.PLAY) {
+            reply.accept("§cYour lobby connection is not ready. Please try again.");
+            return;
+        }
+        HostAndPort originalAddress = match.getClientHandshakeAddress();
+        if (originalAddress == null || originalAddress.getHost().isBlank()) {
+            reply.accept("§cCould not determine the address used to join the proxy.");
+            return;
+        }
+        if (originalAddress.getPort() != lobby.lobbyEntryPort()) {
+            reply.accept("§eYou are not connected through the lobby entry.");
+            return;
+        }
+
+        String target = originalAddress.getHost() + ":" + lobby.gameEntryPort();
+        if (match.getClientVersion().getVersion() >= 766) {
+            match.getC2P().writeAndFlush(new S2CPlayTransferPacket(originalAddress.getHost(), lobby.gameEntryPort()));
+            reply.accept("§aConnecting you to the game server...");
+        } else {
+            try {
+                match.kickClient("§aPlease reconnect using: §f" + target + "\n§7Your client does not support automatic server transfer.");
+            } catch (Throwable ignored) {
+                // kickClient closes the channel and signals ViaProxy's connection loop.
+            }
+        }
+    }
+
+    private final class LobbyListener {
+        @EventHandler
+        public void onPreConnect(PreConnectEvent event) {
+            LobbyServer lobby = lobbyServer;
+            if (lobby == null) return;
+            HostAndPort handshake = event.getClientHandshakeAddress();
+            if (handshake == null || handshake.getPort() != lobby.lobbyEntryPort()) return;
+            event.setServerAddress(lobby.address());
+            event.setServerVersion(ProtocolVersion.v1_21_11);
+        }
+    }
+
     private final class ActivityListener {
         @EventHandler
         public void onConnect(ConnectEvent event) {
