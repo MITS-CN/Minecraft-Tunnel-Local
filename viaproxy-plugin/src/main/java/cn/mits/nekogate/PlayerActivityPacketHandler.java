@@ -17,6 +17,7 @@ import com.viaversion.viaversion.api.protocol.packet.VersionedPacketTransformer;
 import com.viaversion.viaversion.api.protocol.version.ProtocolVersion;
 import com.viaversion.viaversion.api.type.types.version.VersionedTypes;
 import com.viaversion.viaversion.protocols.v26_2to26_3.packet.ClientboundPackets26_3;
+import com.viaversion.viaversion.protocols.v1_21_9to1_21_11.packet.ClientboundPackets1_21_11;
 import net.raphimc.netminecraft.constants.ConnectionState;
 import net.raphimc.netminecraft.constants.MCPackets;
 import net.raphimc.netminecraft.constants.MCVersion;
@@ -178,7 +179,8 @@ final class PlayerActivityPacketHandler extends PacketHandler {
                         unknown.data, this.extensionApi.visibleCommands(apiPlayer()));
                 if (rewritten != unknown.data) unknown.data = rewritten;
             }
-            if (serverProtocol >= MCVersion.v26_3) {
+            if (serverProtocol == ProtocolVersion.v1_21_11.getVersion()
+                    || serverProtocol >= MCVersion.v26_3) {
                 if (type == MCPackets.S2C_PLAYER_INFO_UPDATE) {
                     updateBackendPlayerNames(unknown.data);
                     unknown.data = rewritePlayerInfoUpdate(unknown.data);
@@ -558,16 +560,30 @@ final class PlayerActivityPacketHandler extends PacketHandler {
         }
     }
 
-    private static volatile VersionedPacketTransformer<ClientboundPackets26_3, ?> headNameTransformer;
+    private static volatile VersionedPacketTransformer<ClientboundPackets1_21_11, ?> headNameTransformer1_21_11;
+    private static volatile VersionedPacketTransformer<ClientboundPackets26_3, ?> headNameTransformer26_3;
 
-    private static VersionedPacketTransformer<ClientboundPackets26_3, ?> headNameTransformer() {
-        VersionedPacketTransformer<ClientboundPackets26_3, ?> current = headNameTransformer;
+    private static VersionedPacketTransformer<ClientboundPackets1_21_11, ?> headNameTransformer1_21_11() {
+        VersionedPacketTransformer<ClientboundPackets1_21_11, ?> current = headNameTransformer1_21_11;
         if (current == null) synchronized (PlayerActivityPacketHandler.class) {
-            current = headNameTransformer;
+            current = headNameTransformer1_21_11;
+            if (current == null) {
+                current = Via.getManager().getProtocolManager().createPacketTransformer(
+                        ProtocolVersion.v1_21_11, ClientboundPackets1_21_11.class, null);
+                headNameTransformer1_21_11 = current;
+            }
+        }
+        return current;
+    }
+
+    private static VersionedPacketTransformer<ClientboundPackets26_3, ?> headNameTransformer26_3() {
+        VersionedPacketTransformer<ClientboundPackets26_3, ?> current = headNameTransformer26_3;
+        if (current == null) synchronized (PlayerActivityPacketHandler.class) {
+            current = headNameTransformer26_3;
             if (current == null) {
                 current = Via.getManager().getProtocolManager().createPacketTransformer(
                         ProtocolVersion.v26_3, ClientboundPackets26_3.class, null);
-                headNameTransformer = current;
+                headNameTransformer26_3 = current;
             }
         }
         return current;
@@ -596,22 +612,35 @@ final class PlayerActivityPacketHandler extends PacketHandler {
                 return;
             }
 
-            // A null optional component and false visibility restore the vanilla
-            // player label when an override is removed from the configuration.
+            // The metadata IDs and serializer IDs are versioned. Build the packet
+            // using the backend protocol so ViaVersion translates it from the
+            // correct server-side representation to each connected client version.
             CompoundTag component = displayName == null ? null : toTag(Component.join(
                     displayName.prefix(), displayName.name(), displayName.suffix()));
-            var metadata = List.of(
-                    new EntityData(2, VersionedTypes.V26_3.entityDataTypes().byId(6), component),
-                    new EntityData(3, VersionedTypes.V26_3.entityDataTypes().byId(8), displayName != null)
-            );
+            int serverProtocol = this.proxyConnection.getServerVersion().getVersion();
+            boolean sent;
+            if (serverProtocol == ProtocolVersion.v1_21_11.getVersion()) {
+                var metadata = List.of(
+                        new EntityData(2, VersionedTypes.V1_21_11.entityDataTypes().byId(6), component),
+                        new EntityData(3, VersionedTypes.V1_21_11.entityDataTypes().byId(8), displayName != null)
+                );
+                sent = headNameTransformer1_21_11().scheduleSend(
+                        user, ClientboundPackets1_21_11.SET_ENTITY_DATA, packet -> {
+                            packet.write(Types.VAR_INT, entityId);
+                            packet.write(VersionedTypes.V1_21_11.entityDataList(), metadata);
+                        });
+            } else {
+                var metadata = List.of(
+                        new EntityData(2, VersionedTypes.V26_3.entityDataTypes().byId(6), component),
+                        new EntityData(3, VersionedTypes.V26_3.entityDataTypes().byId(8), displayName != null)
+                );
+                sent = headNameTransformer26_3().scheduleSend(
+                        user, ClientboundPackets26_3.SET_ENTITY_DATA, packet -> {
+                            packet.write(Types.VAR_INT, entityId);
+                            packet.write(VersionedTypes.V26_3.entityDataList(), metadata);
+                        });
+            }
 
-            // Build the packet in the backend's 26.3 format and let ViaVersion
-            // translate its packet ID, metadata serializer IDs, and component
-            // representation for this individual client (including 1.20.1).
-            boolean sent = headNameTransformer().scheduleSend(user, ClientboundPackets26_3.SET_ENTITY_DATA, packet -> {
-                packet.write(Types.VAR_INT, entityId);
-                packet.write(VersionedTypes.V26_3.entityDataList(), metadata);
-            });
             if (sent) {
                 if (displayName == null) this.overriddenHeadNameEntities.remove(entityId);
                 else this.overriddenHeadNameEntities.add(entityId);
