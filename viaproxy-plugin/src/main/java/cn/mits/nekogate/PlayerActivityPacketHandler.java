@@ -287,7 +287,7 @@ final class PlayerActivityPacketHandler extends PacketHandler {
 
 
     /**
-     * Minecraft 26.3 player_info_update: action flags (byte), entry count,
+     * 1.21.11 and 26.3 player_info_update: action flags (byte), entry count,
      * then UUID and the payloads selected by each action bit in ordinal order.
      */
     private void updateBackendPlayerNames(byte[] data, int protocolVersion) {
@@ -407,8 +407,11 @@ final class PlayerActivityPacketHandler extends PacketHandler {
                 }
                 if ((actions & 0x20) != 0) {
                     fieldStart = input.readerIndex();
-                    Tag originalDisplayName = protocolVersion == ProtocolVersion.v1_21_11.getVersion()
-                            ? Types.TRUSTED_OPTIONAL_TAG.read(input) : Types.OPTIONAL_TAG.read(input);
+                    if (protocolVersion == ProtocolVersion.v1_21_11.getVersion()) {
+                        Types.TRUSTED_OPTIONAL_TAG.read(input);
+                    } else {
+                        Types.OPTIONAL_TAG.read(input);
+                    }
                     String username = this.backendPlayerNames.get(playerId.toString());
                     if (username != null && this.extensionApi.displayNames().find(username).isPresent()) {
                         Tag displayName = toTag(this.extensionApi.displayNames().tabName(username));
@@ -538,8 +541,8 @@ final class PlayerActivityPacketHandler extends PacketHandler {
 
     /**
      * Tracks backend player entity IDs without changing their GameProfile names.
-     * In 26.3 player entities are spawned through Add Entity, which carries the
-     * same UUID that was announced in Player Info Update.
+     * In 1.21.11 and 26.3 player entities are spawned through Add Entity, which
+     * carries the same UUID that was announced in Player Info Update.
      */
     private void trackPlayerEntity(byte[] data) {
         if (data == null || data.length == 0 || this.extensionApi == null) return;
