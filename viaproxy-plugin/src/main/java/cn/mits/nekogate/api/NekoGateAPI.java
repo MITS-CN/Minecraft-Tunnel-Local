@@ -10,7 +10,7 @@ import java.util.function.Consumer;
 /** Stable public API exposed to trusted NekoGate extensions. */
 public interface NekoGateAPI {
     int API_VERSION = 1;
-    int API_MINOR_VERSION = 5;
+    int API_MINOR_VERSION = 6;
 
     Path dataDirectory();
     EventBus events();
@@ -29,6 +29,9 @@ public interface NekoGateAPI {
         List<Player> onlinePlayers();
         Optional<Player> find(String nameOrUuid);
         boolean sendMessage(String playerName, String message);
+        /** Sends a title and subtitle to a connected player. Durations are in ticks. */
+        default boolean sendTitle(String playerName, String title, String subtitle,
+                                 int fadeIn, int stay, int fadeOut) { return false; }
         boolean kick(String playerName, String reason);
     }
     record Player(UUID uuid, String name) { }
