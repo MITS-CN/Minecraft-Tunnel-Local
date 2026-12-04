@@ -51,7 +51,9 @@ final class NekoGateApiImpl implements NekoGateAPI {
 
     Map<String, List<String>> visibleCommands(NekoGateAPI.Player player) {
         Map<String, List<String>> visible = new java.util.TreeMap<>(this.commands.visibleCommands(player));
-        visible.put("ng", List.of("changepassword", "login", "logout", "register", "start", "status"));
+        // /ng exit is implemented by the optional Login-Hall plugin on the game
+        // entry. Include it in the proxy command tree so clients can tab-complete it.
+        visible.put("ng", List.of("changepassword", "exit", "login", "logout", "register", "start", "status"));
         return Map.copyOf(visible);
     }
     boolean dispatchCommand(NekoGateAPI.Player player, String input, String sessionId) {
