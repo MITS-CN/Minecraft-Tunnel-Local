@@ -182,8 +182,8 @@ final class PlayerActivityPacketHandler extends PacketHandler {
             if (serverProtocol == ProtocolVersion.v1_21_11.getVersion()
                     || serverProtocol >= MCVersion.v26_3) {
                 if (type == MCPackets.S2C_PLAYER_INFO_UPDATE) {
-                    updateBackendPlayerNames(unknown.data);
-                    unknown.data = rewritePlayerInfoUpdate(unknown.data);
+                    updateBackendPlayerNames(unknown.data, serverProtocol);
+                    unknown.data = rewritePlayerInfoUpdate(unknown.data, serverProtocol);
                 } else if (type == MCPackets.S2C_PLAYER_INFO_REMOVE) {
                     removeBackendPlayerNames(unknown.data);
                 } else if (type == MCPackets.S2C_ADD_ENTITY) {
@@ -290,7 +290,7 @@ final class PlayerActivityPacketHandler extends PacketHandler {
      * Minecraft 26.3 player_info_update: action flags (byte), entry count,
      * then UUID and the payloads selected by each action bit in ordinal order.
      */
-    private void updateBackendPlayerNames(byte[] data) {
+    private void updateBackendPlayerNames(byte[] data, int protocolVersion) {
         if (data == null || data.length == 0) return;
         ByteBuf buffer = Unpooled.wrappedBuffer(data);
         try {
@@ -324,7 +324,13 @@ final class PlayerActivityPacketHandler extends PacketHandler {
                 if ((actions & 0x04) != 0) PacketTypes.readVarInt(buffer); // Game mode
                 if ((actions & 0x08) != 0) buffer.readBoolean(); // Listed
                 if ((actions & 0x10) != 0) PacketTypes.readVarInt(buffer); // Latency
-                if ((actions & 0x20) != 0) Types.OPTIONAL_TAG.read(buffer); // Display name component
+                if ((actions & 0x20) != 0) {
+                    if (protocolVersion == ProtocolVersion.v1_21_11.getVersion()) {
+                        Types.TRUSTED_OPTIONAL_TAG.read(buffer);
+                    } else {
+                        Types.OPTIONAL_TAG.read(buffer);
+                    }
+                } // Display name component
                 if ((actions & 0x40) != 0) PacketTypes.readVarInt(buffer); // List order
                 if ((actions & 0x80) != 0) buffer.readBoolean(); // Show hat
             }
@@ -340,7 +346,7 @@ final class PlayerActivityPacketHandler extends PacketHandler {
      * display-name component used by the player list. UUIDs, skin properties, chat
      * sessions, and all unrelated fields are preserved for ViaVersion translation.
      */
-    private byte[] rewritePlayerInfoUpdate(byte[] data) {
+    private byte[] rewritePlayerInfoUpdate(byte[] data, int protocolVersion) {
         if (data == null || data.length == 0 || this.extensionApi == null) return data;
         ByteBuf input = Unpooled.wrappedBuffer(data);
         ByteBuf output = Unpooled.buffer(data.length + 128);
@@ -401,11 +407,16 @@ final class PlayerActivityPacketHandler extends PacketHandler {
                 }
                 if ((actions & 0x20) != 0) {
                     fieldStart = input.readerIndex();
-                    Types.OPTIONAL_TAG.read(input);
+                    Tag originalDisplayName = protocolVersion == ProtocolVersion.v1_21_11.getVersion()
+                            ? Types.TRUSTED_OPTIONAL_TAG.read(input) : Types.OPTIONAL_TAG.read(input);
                     String username = this.backendPlayerNames.get(playerId.toString());
                     if (username != null && this.extensionApi.displayNames().find(username).isPresent()) {
                         Tag displayName = toTag(this.extensionApi.displayNames().tabName(username));
-                        Types.OPTIONAL_TAG.write(output, displayName);
+                        if (protocolVersion == ProtocolVersion.v1_21_11.getVersion()) {
+                            Types.TRUSTED_OPTIONAL_TAG.write(output, displayName);
+                        } else {
+                            Types.OPTIONAL_TAG.write(output, displayName);
+                        }
                     } else {
                         copyConsumed(input, output, fieldStart);
                     }
