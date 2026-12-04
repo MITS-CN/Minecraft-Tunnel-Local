@@ -97,7 +97,6 @@ final class LobbyServer implements AutoCloseable {
             }
         }
 
-        if (MinecraftServer.isStarted()) throw new IOException("Minestom is already running in this ViaProxy process");
         MinecraftServer server = MinecraftServer.init();
         try {
             InstanceContainer instance = MinecraftServer.getInstanceManager()
