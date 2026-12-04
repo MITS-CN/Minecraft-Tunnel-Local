@@ -6,6 +6,7 @@ import net.raphimc.netminecraft.packet.PacketTypes;
 
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 
 /**
  * Adds proxy-owned literal commands and their literal children to the existing
@@ -21,7 +22,7 @@ final class BrigadierCommandTree {
             return packetData;
         }
 
-        Map<String, List<String>> safeCommands = new java.util.TreeMap<>();
+        Map<String, List<String>> safeCommands = new TreeMap<>();
         commands.forEach((name, children) -> {
             if (name == null || !name.matches("[a-z0-9_-]{1,32}")) return;
             List<String> safeChildren = (children == null ? List.<String>of() : children).stream()
@@ -33,8 +34,13 @@ final class BrigadierCommandTree {
         });
         if (safeCommands.isEmpty()) return packetData;
 
-        int addedNodes = safeCommands.size()
-                + safeCommands.values().stream().mapToInt(List::size).sum();
+        int literalChildren = safeCommands.values().stream().mapToInt(List::size).sum();
+        List<String> authCommands = safeCommands.getOrDefault("ng", List.of()).stream()
+                .filter(BrigadierCommandTree::hasAuthenticationArguments)
+                .toList();
+        int argumentNodes = authCommands.stream().mapToInt(BrigadierCommandTree::argumentCount).sum();
+        int addedNodes = safeCommands.size() + literalChildren + argumentNodes;
+
         ByteBuf input = Unpooled.wrappedBuffer(packetData);
         ByteBuf output = Unpooled.buffer(packetData.length + addedNodes * 48 + 16);
         try {
@@ -66,35 +72,75 @@ final class BrigadierCommandTree {
             int rootNodeEnd = input.readerIndex();
             if (rootNodeEnd > rootIndexStart) return packetData;
 
+            int firstLiteralChild = nodeCount + safeCommands.size();
+            int firstArgumentNode = firstLiteralChild + literalChildren;
+            Map<String, Integer> authArgumentStarts = new java.util.LinkedHashMap<>();
+            int nextArgumentNode = firstArgumentNode;
+            for (String command : authCommands) {
+                authArgumentStarts.put(command, nextArgumentNode);
+                nextArgumentNode += argumentCount(command);
+            }
+
             PacketTypes.writeVarInt(output, nodeCount + addedNodes);
             output.writeByte(rootFlags);
             PacketTypes.writeVarInt(output, originalChildCount + safeCommands.size());
             output.writeBytes(packetData, childrenStart, rootNodeEnd - childrenStart);
 
-            int nextNode = nodeCount;
+            int nextRootChild = nodeCount;
             for (int i = 0; i < safeCommands.size(); i++) {
-                PacketTypes.writeVarInt(output, nextNode + i);
+                PacketTypes.writeVarInt(output, nextRootChild++);
             }
 
             // Preserve every backend node and its original index byte-for-byte.
             output.writeBytes(packetData, rootNodeEnd, rootIndexStart - rootNodeEnd);
 
-            nextNode = nodeCount + safeCommands.size();
+            // Append proxy command roots. Their children are the literal subcommands.
+            int nextLiteralChild = firstLiteralChild;
             for (Map.Entry<String, List<String>> command : safeCommands.entrySet()) {
                 List<String> children = command.getValue();
                 output.writeByte(0x05); // executable literal node
                 PacketTypes.writeVarInt(output, children.size());
                 for (int i = 0; i < children.size(); i++) {
-                    PacketTypes.writeVarInt(output, nextNode++);
+                    PacketTypes.writeVarInt(output, nextLiteralChild++);
                 }
                 PacketTypes.writeString(output, command.getKey());
             }
 
-            for (List<String> children : safeCommands.values()) {
-                for (String child : children) {
-                    output.writeByte(0x05); // executable literal node
-                    PacketTypes.writeVarInt(output, 0); // no children
+            // Append literal subcommands. Authentication commands intentionally
+            // lead to argument nodes instead of being marked executable themselves.
+            for (Map.Entry<String, List<String>> command : safeCommands.entrySet()) {
+                for (String child : command.getValue()) {
+                    Integer argumentStart = command.getKey().equals("ng")
+                            ? authArgumentStarts.get(child) : null;
+                    if (argumentStart != null) {
+                        output.writeByte(0x01); // literal, not executable
+                        PacketTypes.writeVarInt(output, 1);
+                        PacketTypes.writeVarInt(output, argumentStart);
+                    } else {
+                        output.writeByte(0x05); // executable literal node
+                        PacketTypes.writeVarInt(output, 0);
+                    }
                     PacketTypes.writeString(output, child);
+                }
+            }
+
+            // /ng login <account> <password>
+            // /ng register <account> <password> <confirm-password>
+            // /ng changepassword <old-password> <new-password>
+            for (String command : authCommands) {
+                int nodeIndex = authArgumentStarts.get(command);
+                String[] arguments = argumentsFor(command);
+                for (int i = 0; i < arguments.length; i++) {
+                    boolean terminal = i == arguments.length - 1;
+                    output.writeByte(terminal ? 0x06 : 0x02); // argument [+ executable]
+                    PacketTypes.writeVarInt(output, terminal ? 0 : 1);
+                    if (!terminal) PacketTypes.writeVarInt(output, nodeIndex + i + 1);
+                    PacketTypes.writeString(output, arguments[i]);
+                    PacketTypes.writeString(output, "brigadier:string");
+                    // Word for account names; quoted string for passwords so spaces
+                    // remain usable without making the final argument greedy.
+                    output.writeByte(arguments[i].equals("account") ? 0 : 1);
+                    nodeIndex++;
                 }
             }
 
@@ -109,5 +155,23 @@ final class BrigadierCommandTree {
             input.release();
             output.release();
         }
+    }
+
+    private static boolean hasAuthenticationArguments(String command) {
+        return command.equals("login") || command.equals("register")
+                || command.equals("changepassword");
+    }
+
+    private static int argumentCount(String command) {
+        return argumentsFor(command).length;
+    }
+
+    private static String[] argumentsFor(String command) {
+        return switch (command) {
+            case "login" -> new String[]{"account", "password"};
+            case "register" -> new String[]{"account", "password", "confirm-password"};
+            case "changepassword" -> new String[]{"old-password", "new-password"};
+            default -> new String[0];
+        };
     }
 }
