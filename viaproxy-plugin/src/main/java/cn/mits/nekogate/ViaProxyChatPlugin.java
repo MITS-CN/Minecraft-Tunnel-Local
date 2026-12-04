@@ -439,7 +439,7 @@ public final class ViaProxyChatPlugin extends ViaProxyPlugin {
                 subtitleComponent.putString("text", subtitle);
                 boolean sentTitle = transformer.scheduleSend(user, ClientboundPackets26_3.SET_TITLE_TEXT,
                         packet -> packet.write(Types.TAG, titleComponent));
-                boolean sentSubtitle = transformer.scheduleSend(user, ClientboundPackets26_3.SET_TITLE_SUBTITLE,
+                boolean sentSubtitle = transformer.scheduleSend(user, ClientboundPackets26_3.SET_SUBTITLE_TEXT,
                         packet -> packet.write(Types.TAG, subtitleComponent));
                 boolean sentTimes = transformer.scheduleSend(user, ClientboundPackets26_3.SET_TITLES_ANIMATION, packet -> {
                     packet.write(Types.VAR_INT, Math.max(0, fadeIn));
