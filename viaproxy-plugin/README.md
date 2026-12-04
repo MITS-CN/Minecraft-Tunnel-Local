@@ -70,7 +70,8 @@ Compile your extension against this JAR (for example, Gradle `compileOnly`) and 
 ### Available services and events
 
 - `api.players().onlinePlayers()` and `find(nameOrUuid)` return player snapshots.
-- `api.players().sendMessage(name, message)` and `kick(name, reason)` expose basic player actions.
+- `api.players().sendMessage(name, message)`, `sendTitle(name, title, subtitle, fadeIn, stay, fadeOut)`, and `kick(name, reason)` expose basic player actions. Title timings are in ticks.
+- `NekoGateEvents.PlayerJoin` exposes `entryPort()`, the local proxy port the client used to connect. The original two-argument constructor remains available for source compatibility; unavailable ports are reported as `-1`.
 - `api.events().subscribe(EventType.class, listener)` subscribes to events and returns an `AutoCloseable` subscription.
 - `api.audit().log(type, fields)` appends a custom `extension:<type>` JSONL record to the player activity log. The global `logging.enabled` setting must be enabled.
 - Core events: `PlayerJoin`, `PlayerQuit`, `Chat`, `ServerChat`, `Command`, `SystemMessage`, and `Whisper`.
