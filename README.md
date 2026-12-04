@@ -23,7 +23,7 @@
 ```text
 Minecraft 客户端
        |
-       | TCP（默认 :25565；可选 :25566）
+       | TCP（默认 :25565；可选第二入口需显式启用）
        v
    NekoProxy（Rust）
        |
@@ -45,7 +45,7 @@ Rust 代理负责接入客户端、跟踪连接状态和统计流量；ViaProxy 
 ## 环境要求
 
 - **Rust 工具链**：安装稳定版 Rust（包含 Cargo）。
-- **Java**：安装可用的 Java 运行环境，并确保 `java` 命令可以从终端执行。
+- **Java**：基础 NekoProxy / NekoGate 功能需要 JDK 17 或更高版本。只有选择安装独立的 Login-Hall 大厅插件时，才需要 Java 25 或更高版本。
 - **ViaProxy**：首次启动会自动检查并下载 ViaProxy 官方最新成功构建（包含对应版本的 ViaVersion）；若无法联网，可手动将 `ViaProxy.jar` 放在项目根目录。
 - **Gradle 构建环境**：首次启动时，项目会调用 `scripts/build-viaproxy-plugin.ps1`（Windows）或 `scripts/build-viaproxy-plugin.sh`（Linux / macOS）自动构建聊天插件；构建脚本会自动下载 Gradle，无需预装。
 - **Python 3.7+（Linux / macOS）**：用于启动前执行 ViaProxy 官方更新检查；Windows 使用系统 PowerShell。
@@ -104,7 +104,7 @@ cargo build --release
 cargo run --release -- play.example.com:25565
 ```
 
-示例：更改客户端监听端口、后端地址和 MOTD：
+示例：更改客户端主监听端口、后端地址和 MOTD：
 
 ```sh
 cargo run --release -- --listen 0.0.0.0:25566 --target play.example.com:25565 --motd "My Minecraft Server"
@@ -271,9 +271,9 @@ cargo run --release -- --log-level DEBUG
 
 ## 可选 Login-Hall 内置大厅插件
 
-登录大厅是独立的 ViaProxy 插件，源码位于 [XD1137/Login-Hall](https://github.com/XD1137/Login-Hall)，不会混入本仓库的 NekoGate 插件工程。**此功能完全可选；不安装 Login-Hall、也不传入 `--game-listen` 时，NekoProxy 只监听原来的 `--listen` 地址，按原有方式将玩家转发到正式服，不会额外绑定 `25566`，也不需要 Java 25。**
+登录大厅是独立的 ViaProxy 插件，源码位于 [XD1137/Login-Hall](https://github.com/XD1137/Login-Hall)，不会混入本仓库的 NekoGate 插件工程。**此功能完全可选。默认不安装 Login-Hall、也不传入 `--game-listen`，NekoProxy 只监听 `--listen`（默认 `0.0.0.0:25565`），继续按原有方式将玩家转发到正式服；不会尝试连接大厅，也不会额外绑定 `25566`。基础代理不需要 Java 25。**
 
-需要启用大厅时，构建 Login-Hall 并将 `login-hall-plugin.jar` 放入 NekoProxy 运行目录的 `plugins/` 文件夹。安装该插件时，ViaProxy 运行环境需要 **Java 25 或更高版本**。然后启动 NekoProxy 时显式启用第二入口：
+需要启用大厅时，构建 Login-Hall 并将 `login-hall-plugin.jar` 放入 NekoProxy 运行目录的 `plugins/` 文件夹。安装该插件时，ViaProxy 运行环境需要 **Java 25 或更高版本**。然后启动 NekoProxy 时显式启用第二入口（不传该参数就不会监听游戏入口）：
 
 ```sh
 cargo run --release -- --game-listen 0.0.0.0:25566
