@@ -23,7 +23,7 @@
 ```text
 Minecraft 客户端
        |
-       | TCP（默认 :25565）
+       | TCP（默认 :25565；可选 :25566）
        v
    NekoProxy（Rust）
        |
@@ -89,7 +89,7 @@ cargo build --release
 
 | 参数 | 默认值 | 说明 |
 | --- | --- | --- |
-| `--listen` | `0.0.0.0:25565` | NekoProxy 对 Minecraft 客户端开放的监听地址 |
+| `--listen` | `0.0.0.0:25565` | NekoProxy 对 Minecraft 客户端开放的主监听地址 |\n| `--game-listen` | 未启用 | 可选的第二个游戏入口；启用 Login-Hall 时可设为 `0.0.0.0:25566` |
 | `--target` | `shiguangxu.minecraft.momeow.top:20226` | 后端 Minecraft 服务器地址 |
 | `--motd` | 内置时光墟 MOTD | 局域网发现广播使用的 MOTD |
 | `--lan-ip` | 未指定 | 指定用于 UDP 局域网发现的本机 IP |
@@ -268,14 +268,18 @@ cargo run --release -- --log-level DEBUG
 请以仓库中的许可证文件为准。ViaProxy、ViaVersion、Minecraft 及其相关商标和项目归各自权利人所有；本项目不代表 Mojang 或 Microsoft。
 
 
-## Login-Hall 内置大厅插件
+## 可选 Login-Hall 内置大厅插件
 
-登录大厅是独立的 ViaProxy 插件，源码位于 [XD1137/Login-Hall](https://github.com/XD1137/Login-Hall)，不会混入本仓库的 NekoGate 插件工程。
+登录大厅是独立的 ViaProxy 插件，源码位于 [XD1137/Login-Hall](https://github.com/XD1137/Login-Hall)，不会混入本仓库的 NekoGate 插件工程。**此功能完全可选；不安装 Login-Hall、也不传入 `--game-listen` 时，NekoProxy 只监听原来的 `--listen` 地址，按原有方式将玩家转发到正式服，不会额外绑定 `25566`，也不需要 Java 25。**
 
-构建 Login-Hall 后，将 `login-hall-plugin.jar` 放入 NekoProxy 运行目录的 `plugins/` 文件夹。安装该插件时，ViaProxy 运行环境需要 **Java 25 或更高版本**。
+需要启用大厅时，构建 Login-Hall 并将 `login-hall-plugin.jar` 放入 NekoProxy 运行目录的 `plugins/` 文件夹。安装该插件时，ViaProxy 运行环境需要 **Java 25 或更高版本**。然后启动 NekoProxy 时显式启用第二入口：
 
-默认入口：
-- `25565`：大厅入口，由 Login-Hall 插件路由到内嵌 Minestom 世界。
-- `25566`：正式游戏入口，路由到 NekoProxy 配置的后端服务器。
+```sh
+cargo run --release -- --game-listen 0.0.0.0:25566
+```
 
-可通过 `--game-listen 0.0.0.0:25566` 修改第二个入口。两个端口都应转发到同一个 NekoProxy 实例。地图、出生点和插件配置请查看 Login-Hall 仓库说明。
+启用后：
+- `25565`（默认 `--listen`）：大厅入口，由 Login-Hall 插件路由到内嵌 Minestom 世界。
+- `25566`（`--game-listen`）：正式游戏入口，路由到 NekoProxy 配置的后端服务器。
+
+两个端口都应转发到同一个 NekoProxy 实例。可通过 `--listen` 和 `--game-listen` 自定义两个入口地址；地图、出生点和插件配置请查看 Login-Hall 仓库说明。
