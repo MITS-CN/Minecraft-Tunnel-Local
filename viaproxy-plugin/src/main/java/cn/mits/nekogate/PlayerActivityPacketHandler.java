@@ -303,7 +303,12 @@ final class PlayerActivityPacketHandler extends PacketHandler {
                 if ((actions & 0x01) != 0) {
                     String name = PacketTypes.readString(buffer, 16);
                     if (name != null && !name.isBlank()) {
-                        this.backendPlayerNames.put(playerId.toString(), name);
+                        String previous = this.backendPlayerNames.put(playerId.toString(), name);
+                        if (!name.equals(previous)) {
+                            System.out.println("[NekoGate][HEAD-NAME] mapped profile=" + name
+                                    + " uuid=" + playerId
+                                    + " backendProtocol=" + protocolVersion);
+                        }
                     }
                     int properties = PacketTypes.readVarInt(buffer);
                     if (properties < 0 || properties > 1024) return;
