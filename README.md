@@ -273,7 +273,7 @@ cargo run --release -- --log-level DEBUG
 NekoProxy 可在 ViaProxy 进程内启动 Minestom 大厅，无需额外安装 Paper、Spigot 或独立大厅服务端。
 
 - 将普通 Java 1.21.11 世界存档放到 `plugins/NekoGate/lobby/world/`（目录内应有 `level.dat` 和 `region/`）。
-- 首次启动会生成 `plugins/NekoGate/lobby.properties`，可配置世界路径、内部监听地址、入口端口和出生点。
+- 首次启动会生成 `plugins/NekoGate/lobby.properties`，默认读取地图 `level.dat` 中的出生点；也可设置 `spawn.use-world-spawn=false` 后手动配置出生坐标。
 - 默认大厅入口为 `25565`，正式游戏入口为 `25566`，Minestom 仅绑定本机 `127.0.0.1:25569`。
 - 玩家首次连接进入大厅，输入 `/ng start` 后转到正式游戏入口；支持 Transfer Packet 的客户端会自动切换。较旧客户端会收到重新连接提示。
 - Rust 代理新增 `--game-listen` 参数，默认值为 `0.0.0.0:25566`。如果修改 `lobby.properties` 中的入口端口，也要同步调整启动参数。

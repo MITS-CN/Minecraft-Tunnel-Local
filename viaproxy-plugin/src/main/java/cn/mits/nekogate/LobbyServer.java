@@ -1,5 +1,7 @@
 package cn.mits.nekogate;
 
+import net.kyori.adventure.nbt.BinaryTagIO;
+import net.kyori.adventure.nbt.CompoundBinaryTag;
 import net.minestom.server.MinecraftServer;
 import net.minestom.server.coordinate.Pos;
 import net.minestom.server.event.player.AsyncPlayerConfigurationEvent;
@@ -39,6 +41,7 @@ final class LobbyServer implements AutoCloseable {
         config.setProperty("bind.port", Integer.toString(DEFAULT_PORT));
         config.setProperty("entry.lobby-port", Integer.toString(DEFAULT_LOBBY_ENTRY_PORT));
         config.setProperty("entry.game-port", Integer.toString(DEFAULT_GAME_ENTRY_PORT));
+        config.setProperty("spawn.use-world-spawn", "true");
         config.setProperty("spawn.x", "0.5");
         config.setProperty("spawn.y", "64");
         config.setProperty("spawn.z", "0.5");
@@ -69,15 +72,29 @@ final class LobbyServer implements AutoCloseable {
         if (lobbyPort == gamePort) throw new IOException("entry.lobby-port and entry.game-port must be different");
 
         Pos spawn;
-        try {
-            spawn = new Pos(
-                    Double.parseDouble(config.getProperty("spawn.x")),
-                    Double.parseDouble(config.getProperty("spawn.y")),
-                    Double.parseDouble(config.getProperty("spawn.z")),
-                    Float.parseFloat(config.getProperty("spawn.yaw")),
-                    Float.parseFloat(config.getProperty("spawn.pitch")));
-        } catch (NumberFormatException invalid) {
-            throw new IOException("Invalid lobby spawn coordinates in " + configPath, invalid);
+        if (Boolean.parseBoolean(config.getProperty("spawn.use-world-spawn", "true"))) {
+            try (var input = Files.newInputStream(worldPath.resolve("level.dat"))) {
+                CompoundBinaryTag root = BinaryTagIO.reader().readNamed(input, BinaryTagIO.Compression.GZIP).getValue();
+                CompoundBinaryTag data = root.getCompound("Data");
+                spawn = new Pos(
+                        data.getInt("SpawnX", 0) + 0.5,
+                        data.getInt("SpawnY", 64) + 1.0,
+                        data.getInt("SpawnZ", 0) + 0.5,
+                        0, 0);
+            } catch (IOException invalid) {
+                throw new IOException("Could not read the lobby spawn from level.dat: " + worldPath, invalid);
+            }
+        } else {
+            try {
+                spawn = new Pos(
+                        Double.parseDouble(config.getProperty("spawn.x")),
+                        Double.parseDouble(config.getProperty("spawn.y")),
+                        Double.parseDouble(config.getProperty("spawn.z")),
+                        Float.parseFloat(config.getProperty("spawn.yaw")),
+                        Float.parseFloat(config.getProperty("spawn.pitch")));
+            } catch (NumberFormatException invalid) {
+                throw new IOException("Invalid lobby spawn coordinates in " + configPath, invalid);
+            }
         }
 
         if (MinecraftServer.isStarted()) throw new IOException("Minestom is already running in this ViaProxy process");

@@ -64,6 +64,8 @@ public final class ViaProxyChatPlugin extends ViaProxyPlugin {
             this.authService.setStartHandler(this::startGame);
             ViaProxy.EVENT_MANAGER.register(new LobbyListener());
         } catch (IOException error) {
+            this.authService.close();
+            closeDatabase();
             throw new IllegalStateException("[NekoGate] Embedded lobby startup failed. Check plugins/NekoGate/lobby.properties and the world at plugins/NekoGate/lobby/world.", error);
         }
         this.extensionEvents = new NekoGateEventBus();
@@ -585,8 +587,8 @@ public final class ViaProxyChatPlugin extends ViaProxyPlugin {
 
         String target = originalAddress.getHost() + ":" + lobby.gameEntryPort();
         if (match.getClientVersion().getVersion() >= 766) {
-            match.getC2P().writeAndFlush(new S2CPlayTransferPacket(originalAddress.getHost(), lobby.gameEntryPort()));
             reply.accept("§aConnecting you to the game server...");
+            match.getC2P().writeAndFlush(new S2CPlayTransferPacket(originalAddress.getHost(), lobby.gameEntryPort()));
         } else {
             try {
                 match.kickClient("§aPlease reconnect using: §f" + target + "\n§7Your client does not support automatic server transfer.");
