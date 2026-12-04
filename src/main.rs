@@ -16,7 +16,6 @@ use logger::Logger;
 use proxy::Players;
 
 const DEFAULT_LISTEN: &str = "0.0.0.0:25565";
-const DEFAULT_GAME_LISTEN: &str = "0.0.0.0:25566";
 const DEFAULT_TARGET: &str = "shiguangxu.minecraft.momeow.top:20226";
 const DEFAULT_MOTD: &str = "\u{00A7}8[\u{00A7}r \u{00A7}l\u{00A7}cS\u{00A7}6h\u{00A7}ei\u{00A7}aG\u{00A7}bu\u{00A7}9a\u{00A7}dn\u{00A7}5g\u{00A7}cX\u{00A7}bu\u{00A7}r \u{00A7}8] \u{00A7}f时光墟 \u{00A7}8| \u{00A7}7shiguangxu.minecraft.momeow.top";
 
