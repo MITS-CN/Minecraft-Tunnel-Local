@@ -187,10 +187,15 @@ pub fn handle_client(
         let (_, a) = read_varint_slice(&hs_pkt);
         let (_, b) = read_varint_slice(&hs_pkt[a..]);
         let (host_len, c) = read_varint_slice(&hs_pkt[a + b..]);
+        if a == 0 || b == 0 || c == 0 || host_len < 0 {
+            logger.warn(&format!("[{}] 转服握手格式异常，拒绝转发", conn_id));
+            ACTIVE_CONNECTIONS.fetch_sub(1, Ordering::Relaxed);
+            return;
+        }
         let state_offset = a + b + c + host_len as usize + 2;
         let mut packet = hs_pkt.clone();
-        if host_len < 0 || state_offset >= packet.len() {
-            logger.warn(&format!("[{}] 转服握手格式异常，拒绝转发", conn_id));
+        if state_offset >= packet.len() || packet[state_offset] != 3 {
+            logger.warn(&format!("[{}] 转服握手意图编码异常，拒绝转发", conn_id));
             ACTIVE_CONNECTIONS.fetch_sub(1, Ordering::Relaxed);
             return;
         }
