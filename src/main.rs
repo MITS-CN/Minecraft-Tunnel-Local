@@ -35,7 +35,7 @@ NekoProxy  ·  powered by Rust + ViaProxy
 
 struct Args {
     listen: String,
-    game_listen: String,
+    game_listen: Option<String>,
     target: String,
     motd: String,
     lan_ip: Option<String>,
@@ -48,7 +48,7 @@ fn parse_args() -> Args {
     let args: Vec<String> = std::env::args().collect();
     let mut a = Args {
         listen: DEFAULT_LISTEN.to_string(),
-        game_listen: DEFAULT_GAME_LISTEN.to_string(),
+        game_listen: None,
         target: DEFAULT_TARGET.to_string(),
         motd: DEFAULT_MOTD.to_string(),
         lan_ip: None,
@@ -61,7 +61,7 @@ fn parse_args() -> Args {
     while i < args.len() {
         match args[i].as_str() {
             "--listen" if i + 1 < args.len() => { a.listen = args[i + 1].clone(); i += 2; }
-            "--game-listen" if i + 1 < args.len() => { a.game_listen = args[i + 1].clone(); i += 2; }
+            "--game-listen" if i + 1 < args.len() => { a.game_listen = Some(args[i + 1].clone()); i += 2; }
             "--target" if i + 1 < args.len() => { a.target = args[i + 1].clone(); i += 2; }
             "--motd" if i + 1 < args.len() => { a.motd = args[i + 1].clone(); i += 2; }
             "--lan-ip" if i + 1 < args.len() => { a.lan_ip = Some(args[i + 1].clone()); i += 2; }
@@ -117,7 +117,11 @@ fn main() {
     ));
     logger.info(&format!("日志文件 {}", log_file.display()));
     logger.info(&format!("数据目录 {}", data_dir.display()));
-    logger.info(&format!("大厅入口监听 {}:{}；游戏入口监听 {} -> 正式服 {}:{}", l_host, l_port, a.game_listen, t_host, t_port));
+    if let Some(game_listen) = &a.game_listen {
+        logger.info(&format!("大厅入口监听 {}:{}；可选游戏入口监听 {} -> 正式服 {}:{}", l_host, l_port, game_listen, t_host, t_port));
+    } else {
+        logger.info(&format!("监听 {}:{} -> 正式服 {}:{}（Login-Hall 双入口未启用）", l_host, l_port, t_host, t_port));
+    }
 
     if !a.no_broadcast {
         logger.info(&format!(
@@ -261,32 +265,40 @@ fn main() {
     }
     traffic::start_reporter(logger.clone(), 60);
 
-    // ---------- TCP 代理入口（大厅 / 正式游戏，共用 ViaProxy） ----------
+    // ---------- TCP 代理入口（可选 Login-Hall 双入口） ----------
     let listener = match std::net::TcpListener::bind(format!("{}:{}", l_host, l_port)) {
         Ok(l) => l,
         Err(e) => {
-            logger.error(&format!("绑定大厅入口 {}:{} 失败: {}", l_host, l_port, e));
+            logger.error(&format!("绑定代理入口 {}:{} 失败: {}", l_host, l_port, e));
             return;
         }
     };
-    let game_listener = match std::net::TcpListener::bind(&a.game_listen) {
-        Ok(l) => l,
-        Err(e) => {
-            logger.error(&format!("绑定游戏入口 {} 失败: {}", a.game_listen, e));
-            return;
-        }
-    };
-    logger.info(&format!("大厅入口 {}:{}；游戏入口 {}", l_host, l_port, a.game_listen));
+    listener.set_nonblocking(true).unwrap();
+    let mut listeners = vec![listener];
+
+    // The second entry point is opt-in. Without --game-listen, NekoProxy keeps
+    // its original single-listener behavior and does not reserve another port.
+    if let Some(game_listen) = &a.game_listen {
+        let game_listener = match std::net::TcpListener::bind(game_listen) {
+            Ok(l) => l,
+            Err(e) => {
+                logger.error(&format!("绑定可选游戏入口 {} 失败: {}", game_listen, e));
+                return;
+            }
+        };
+        game_listener.set_nonblocking(true).unwrap();
+        logger.info(&format!("Login-Hall 双入口已启用：大厅 {}:{}；正式游戏 {}", l_host, l_port, game_listen));
+        listeners.push(game_listener);
+    } else {
+        logger.info(&format!("单入口模式：{}:{}（未启用 Login-Hall）", l_host, l_port));
+    }
     logger.info(&util::pick_text(&logger.texts().ready_msgs));
 
-    // Both public listeners share one ViaProxy frontend. The Login-Hall plugin
-    // selects the backend from the original client handshake port.
-    listener.set_nonblocking(true).unwrap();
-    game_listener.set_nonblocking(true).unwrap();
-
+    // When enabled, both public listeners share one ViaProxy frontend. The
+    // Login-Hall plugin selects the backend from the original handshake port.
     while running.load(Ordering::SeqCst) {
         let mut accepted_any = false;
-        for entry in [&listener, &game_listener] {
+        for entry in &listeners {
             match entry.accept() {
                 Ok((client, _)) => {
                     accepted_any = true;
