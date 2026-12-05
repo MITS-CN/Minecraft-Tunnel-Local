@@ -9,16 +9,21 @@ import java.util.Map;
 import java.util.TreeMap;
 
 /**
- * Adds proxy-owned literal commands and their literal children to the existing
- * Brigadier root node. Backend nodes and their indices are copied unchanged.
+ * Appends proxy-owned Brigadier nodes to the backend command graph.
+ *
+ * Minecraft's Brigadier dispatcher serializes its root node at index zero.
+ * All backend nodes after that are treated as opaque bytes so new vanilla or
+ * modded parser types remain compatible across protocol versions.
  */
 final class BrigadierCommandTree {
     private static final int MAX_NODE_COUNT = 100_000;
+    // In the 1.19+ command_argument_type registry, brigadier:string is id 5.
+    private static final int BRIGADIER_STRING_ARGUMENT_ID = 5;
 
     private BrigadierCommandTree() { }
 
     static byte[] appendCommands(byte[] packetData, Map<String, List<String>> commands) {
-        if (packetData == null || packetData.length == 0 || commands == null || commands.isEmpty()) {
+        if (packetData == null || packetData.length < 4 || commands == null || commands.isEmpty()) {
             return packetData;
         }
 
@@ -34,10 +39,10 @@ final class BrigadierCommandTree {
         });
         if (safeCommands.isEmpty()) return packetData;
 
-        int literalChildren = safeCommands.values().stream().mapToInt(List::size).sum();
         List<String> authCommands = safeCommands.getOrDefault("ng", List.of()).stream()
                 .filter(BrigadierCommandTree::hasAuthenticationArguments)
                 .toList();
+        int literalChildren = safeCommands.values().stream().mapToInt(List::size).sum();
         int argumentNodes = authCommands.stream().mapToInt(BrigadierCommandTree::argumentCount).sum();
         int addedNodes = safeCommands.size() + literalChildren + argumentNodes;
 
@@ -50,13 +55,17 @@ final class BrigadierCommandTree {
                 return packetData;
             }
 
-            int nodesStart = input.readerIndex();
-            int rootIndexStart = packetData.length - 1;
-            // Brigadier's root node is node zero and the packet ends with root index zero.
-            if (rootIndexStart <= nodesStart || packetData[rootIndexStart] != 0) return packetData;
+            // The packet ends with a VarInt root index. Brigadier's root is
+            // serialized first, so its index is exactly zero (one byte).
+            int rootIndexOffset = packetData.length - 1;
+            if (rootIndexOffset <= input.readerIndex() || packetData[rootIndexOffset] != 0) {
+                return packetData;
+            }
 
             int rootFlags = input.readUnsignedByte();
-            if ((rootFlags & 0x03) != 0 || (rootFlags & 0x08) != 0) return packetData;
+            if ((rootFlags & 0x03) != 0 || (rootFlags & 0x08) != 0 || (rootFlags & 0x10) != 0) {
+                return packetData;
+            }
 
             int originalChildCount = PacketTypes.readVarInt(input);
             if (originalChildCount < 0 || originalChildCount > nodeCount
@@ -70,7 +79,7 @@ final class BrigadierCommandTree {
                 if (childIndex < 0 || childIndex >= nodeCount) return packetData;
             }
             int rootNodeEnd = input.readerIndex();
-            if (rootNodeEnd > rootIndexStart) return packetData;
+            if (rootNodeEnd > rootIndexOffset) return packetData;
 
             int firstLiteralChild = nodeCount + safeCommands.size();
             int firstArgumentNode = firstLiteralChild + literalChildren;
@@ -86,19 +95,18 @@ final class BrigadierCommandTree {
             PacketTypes.writeVarInt(output, originalChildCount + safeCommands.size());
             output.writeBytes(packetData, childrenStart, rootNodeEnd - childrenStart);
 
-            int nextRootChild = nodeCount;
             for (int i = 0; i < safeCommands.size(); i++) {
-                PacketTypes.writeVarInt(output, nextRootChild++);
+                PacketTypes.writeVarInt(output, nodeCount + i);
             }
 
-            // Preserve every backend node and its original index byte-for-byte.
-            output.writeBytes(packetData, rootNodeEnd, rootIndexStart - rootNodeEnd);
+            // Keep every backend node byte-for-byte intact. This deliberately
+            // avoids decoding parser registries that change between releases.
+            output.writeBytes(packetData, rootNodeEnd, rootIndexOffset - rootNodeEnd);
 
-            // Append proxy command roots. Their children are the literal subcommands.
             int nextLiteralChild = firstLiteralChild;
             for (Map.Entry<String, List<String>> command : safeCommands.entrySet()) {
                 List<String> children = command.getValue();
-                output.writeByte(0x05); // executable literal node
+                output.writeByte(0x05); // executable literal command
                 PacketTypes.writeVarInt(output, children.size());
                 for (int i = 0; i < children.size(); i++) {
                     PacketTypes.writeVarInt(output, nextLiteralChild++);
@@ -106,18 +114,16 @@ final class BrigadierCommandTree {
                 PacketTypes.writeString(output, command.getKey());
             }
 
-            // Append literal subcommands. Authentication commands intentionally
-            // lead to argument nodes instead of being marked executable themselves.
             for (Map.Entry<String, List<String>> command : safeCommands.entrySet()) {
                 for (String child : command.getValue()) {
                     Integer argumentStart = command.getKey().equals("ng")
                             ? authArgumentStarts.get(child) : null;
                     if (argumentStart != null) {
-                        output.writeByte(0x01); // literal, not executable
+                        output.writeByte(0x01); // literal with an argument child
                         PacketTypes.writeVarInt(output, 1);
                         PacketTypes.writeVarInt(output, argumentStart);
                     } else {
-                        output.writeByte(0x05); // executable literal node
+                        output.writeByte(0x05); // executable literal subcommand
                         PacketTypes.writeVarInt(output, 0);
                     }
                     PacketTypes.writeString(output, child);
@@ -132,24 +138,24 @@ final class BrigadierCommandTree {
                 String[] arguments = argumentsFor(command);
                 for (int i = 0; i < arguments.length; i++) {
                     boolean terminal = i == arguments.length - 1;
-                    output.writeByte(terminal ? 0x06 : 0x02); // argument [+ executable]
+                    output.writeByte(terminal ? 0x06 : 0x02);
                     PacketTypes.writeVarInt(output, terminal ? 0 : 1);
                     if (!terminal) PacketTypes.writeVarInt(output, nodeIndex + i + 1);
                     PacketTypes.writeString(output, arguments[i]);
-                    PacketTypes.writeString(output, "brigadier:string");
-                    // Word for account names; quoted string for passwords so spaces
-                    // remain usable without making the final argument greedy.
-                    output.writeByte(arguments[i].equals("account") ? 0 : 1);
+
+                    // Parser is a numeric registry VarInt, NOT "brigadier:string".
+                    PacketTypes.writeVarInt(output, BRIGADIER_STRING_ARGUMENT_ID);
+                    PacketTypes.writeVarInt(output, arguments[i].equals("account") ? 0 : 1);
                     nodeIndex++;
                 }
             }
 
-            output.writeByte(0); // root node index
+            PacketTypes.writeVarInt(output, 0); // root node index
             byte[] rewritten = new byte[output.readableBytes()];
             output.readBytes(rewritten);
             return rewritten;
         } catch (RuntimeException ignored) {
-            // Malformed or unfamiliar command trees are forwarded unchanged.
+            // Unknown packet layouts are forwarded unchanged rather than corrupted.
             return packetData;
         } finally {
             input.release();

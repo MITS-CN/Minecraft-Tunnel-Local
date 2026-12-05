@@ -174,13 +174,10 @@ final class PlayerActivityPacketHandler extends PacketHandler {
                 logKeepAliveDiagnostic("handleP2S", type, unknown.packetId,
                         unknown.data == null ? 0 : unknown.data.length);
             }
-            // Keep the backend command tree byte-for-byte intact. Rewriting the
-            // Brigadier packet here has caused clientbound/minecraft:commands decode
-            // failures on some protocol versions. Extension command dispatch remains
-            // available for commands the client already knows; command-tree injection
-            // will be reintroduced only with protocol-aware serialization and tests.
             if (type == MCPackets.S2C_COMMANDS && this.extensionApi != null) {
-                // Intentionally do not mutate unknown.data.
+                byte[] rewritten = BrigadierCommandTree.appendCommands(
+                        unknown.data, this.extensionApi.visibleCommands(apiPlayer()));
+                if (rewritten != unknown.data) unknown.data = rewritten;
             }
             if (serverProtocol == ProtocolVersion.v1_21_11.getVersion()
                     || serverProtocol >= MCVersion.v26_3) {
