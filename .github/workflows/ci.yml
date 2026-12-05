@@ -3,7 +3,7 @@ name: Rust CI
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, feature/shared-command-api]
   workflow_dispatch:
 
 permissions:
