@@ -47,7 +47,8 @@ Rust 代理负责接入客户端、跟踪连接状态和统计流量；ViaProxy 
 - **Rust 工具链**：安装稳定版 Rust（包含 Cargo）。
 - **Java**：基础 NekoProxy / NekoGate 功能需要 JDK 17 或更高版本。只有选择安装独立的 Login-Hall 大厅插件时，才需要 Java 25 或更高版本。
 - **ViaProxy**：首次启动会自动检查并下载 ViaProxy 官方最新成功构建（包含对应版本的 ViaVersion）；若无法联网，可手动将 `ViaProxy.jar` 放在项目根目录。
-- **Gradle 构建环境**：首次启动时，项目会调用 `scripts/build-viaproxy-plugin.ps1`（Windows）或 `scripts/build-viaproxy-plugin.sh`（Linux / macOS）自动构建聊天插件；构建脚本会自动下载 Gradle，无需预装。
+- **Gradle 构建环境**：首次启动时，项目会调用 `scripts/build-viaproxy-plugin.ps1`（Windows）或 `scripts/build-viaproxy-plugin.sh`（Linux / macOS）自动构建 NekoGate 插件；构建脚本会自动下载 Gradle，无需预装。
+- **ViaProxy-CommandAPI**：NekoGate 运行时依赖独立的 `ViaProxy-CommandAPI` 插件。必须先构建并将 `ViaProxy-CommandAPI-0.1.0-SNAPSHOT.jar` 安装到 ViaProxy 的 `plugins/` 目录，再安装 NekoGate 插件。
 - **Python 3.7+（Linux / macOS）**：用于启动前执行 ViaProxy 官方更新检查；Windows 使用系统 PowerShell。
 
 ## 快速开始
@@ -69,7 +70,7 @@ cd SerVer-MInecraft-NEXT
 cargo run --release
 ```
 
-首次启动时，程序会先检查 ViaProxy 官方最新成功构建；如有更新，会下载并校验构建产物，备份旧 JAR 后替换。之后自动构建聊天插件、将插件复制到 `plugins/`，再启动 ViaProxy。更新检查默认每 24 小时执行一次，网络不可用时会继续使用本地旧版本。\n\n如需临时禁用 ViaProxy 自动更新，可设置环境变量 `NEKOGATE_DISABLE_VIAPROXY_AUTO_UPDATE=1`。
+首次启动时，程序会先检查 ViaProxy 官方最新成功构建；如有更新，会下载并校验构建产物，备份旧 JAR 后替换。之后自动构建 NekoGate 插件、将插件复制到 `plugins/`，再启动 ViaProxy。**首次运行前还需要单独安装 ViaProxy-CommandAPI 插件**；它是 NekoGate 的必需依赖，不会被打包进 NekoGate JAR。更新检查默认每 24 小时执行一次，网络不可用时会继续使用本地旧版本。\n\n如需临时禁用 ViaProxy 自动更新，可设置环境变量 `NEKOGATE_DISABLE_VIAPROXY_AUTO_UPDATE=1`。
 
 如果希望直接运行编译后的程序：
 
@@ -160,6 +161,8 @@ help
 `op` / `deop` 只存在于 Rust 标准输入控制台和本机 TCP 控制台（`127.0.0.1:25625`），不会注册为游戏内命令。OP 状态写入 `plugins/NekoGate/permissions.properties`，执行后立即生效并在重启后保留；默认没有任何玩家获得扩展权限。
 
 ## NekoGate 独立账号认证
+
+NekoGate 的 `/ng` 命令树和 NekoGate 扩展命令注册现在统一使用独立的 ViaProxy-CommandAPI。`/ng register`、`/ng login` 等认证命令仍由 NekoGate 的连接级认证处理器执行；`/ng start` 和 `/ng exit` 继续交给可选的 Login-Hall 连接处理器，避免大厅切换被 API 截断。扩展注册的独立根命令则由共享 API 负责命令树、权限过滤、执行和 Tab 补全。
 
 NekoGate 提供一套只运行在 ViaProxy 插件内的独立账号系统，与后端 Minecraft 登录、AuthMe 或其他服务端登录插件互不干扰。它不控制玩家能否进入服务器，只用于验证 NekoGate 自己的扩展命令/API 权限。服务器原有的 `/login`、`/register` 等命令仍会正常转发给后端。
 
