@@ -11,6 +11,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Check out shared command API
+        uses: actions/checkout@v4
+        with:
+          repository: XD1137/ViaProxy-CommandAPI
+          ref: feature/command-api-core
+          path: ViaProxy-CommandAPI
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -21,12 +27,23 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - name: Test Rust proxy
         run: cargo test --all-targets
-      - name: Build and install plugin
-        run: gradle -p viaproxy-plugin clean installPlugin
-      - name: Verify plugin was copied
-        run: test -f plugins/nekogate-viaproxy-plugin.jar
-      - name: Upload plugin JAR
+      - name: Build shared command API
+        working-directory: ViaProxy-CommandAPI
+        run: gradle clean build --no-daemon
+      - name: Build and install NekoGate plugin
+        run: gradle -p viaproxy-plugin clean installPlugin -PcommandApiJar="${{ github.workspace }}/ViaProxy-CommandAPI/build/libs/ViaProxy-CommandAPI-0.1.0-SNAPSHOT.jar"
+      - name: Install shared command API plugin
+        run: |
+          mkdir -p plugins
+          cp ViaProxy-CommandAPI/build/libs/ViaProxy-CommandAPI-0.1.0-SNAPSHOT.jar plugins/
+      - name: Verify plugins were copied
+        run: |
+          test -f plugins/nekogate-viaproxy-plugin.jar
+          test -f plugins/ViaProxy-CommandAPI-0.1.0-SNAPSHOT.jar
+      - name: Upload plugin JARs
         uses: actions/upload-artifact@v4
         with:
-          name: nekogate-viaproxy-plugin
-          path: viaproxy-plugin/build/libs/nekogate-viaproxy-plugin.jar
+          name: nekogate-viaproxy-plugins
+          path: |
+            plugins/nekogate-viaproxy-plugin.jar
+            plugins/ViaProxy-CommandAPI-0.1.0-SNAPSHOT.jar
