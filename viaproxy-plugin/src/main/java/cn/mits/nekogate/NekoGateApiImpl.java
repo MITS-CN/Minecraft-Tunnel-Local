@@ -67,9 +67,14 @@ final class NekoGateApiImpl implements NekoGateAPI {
 
     private boolean dispatchCommandInternal(NekoGateAPI.Player player, String input, String sessionId) {
         java.util.function.Consumer<String> reply = message -> {
-            if (player != null && player.name() != null && this.authentication.isConnectionActive(sessionId)) {
-                this.players.sendMessage(player.name(), message);
+            if (player == null || player.name() == null
+                    || !this.authentication.isConnectionActive(sessionId)) {
+                System.out.println("[NekoGate][COMMAND-DIAG] stage=reply result=inactive_session");
+                return;
             }
+            boolean accepted = this.players.sendMessage(player.name(), message);
+            System.out.println("[NekoGate][COMMAND-DIAG] stage=reply result="
+                    + (accepted ? "accepted" : "send_failed"));
         };
         // Authentication commands remain in NekoGate's connection-aware handler.
         // Extension command roots are registered and executed by ViaProxy-CommandAPI.
