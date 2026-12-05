@@ -1,6 +1,11 @@
 package cn.mits.nekogate;
 
 import cn.mits.nekogate.api.NekoGateAPI;
+import cn.xd1137.viaproxy.commandapi.ArgumentKind;
+import cn.xd1137.viaproxy.commandapi.CommandAPI;
+import cn.xd1137.viaproxy.commandapi.CommandRegistry;
+import cn.xd1137.viaproxy.commandapi.CommandSpec;
+import net.raphimc.viaproxy.proxy.session.ProxyConnection;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -22,10 +27,21 @@ final class NekoGateCommandManager implements NekoGateAPI.CommandRegistry {
     }
 
     private final ConcurrentMap<String, Registration> commands = new ConcurrentHashMap<>();
+    private final ConcurrentMap<String, CommandRegistry.Registration> sharedRegistrations =
+            new ConcurrentHashMap<>();
     private final NekoGateAPI.PermissionService permissions;
+    private final NekoGateAPI.PlayerService players;
+    private final NekoGateAPI.AuthenticationService authentication;
+    private final CommandAPI commandApi;
 
-    NekoGateCommandManager(NekoGateAPI.PermissionService permissions) {
+    NekoGateCommandManager(NekoGateAPI.PermissionService permissions,
+                           NekoGateAPI.PlayerService players,
+                           NekoGateAPI.AuthenticationService authentication,
+                           CommandAPI commandApi) {
         this.permissions = permissions;
+        this.players = players;
+        this.authentication = authentication;
+        this.commandApi = commandApi;
     }
 
     @Override
@@ -61,7 +77,51 @@ final class NekoGateCommandManager implements NekoGateAPI.CommandRegistry {
         if (this.commands.putIfAbsent(key, registration) != null) {
             throw new IllegalStateException("Command is already registered: " + key);
         }
-        return () -> this.commands.remove(key, registration);
+
+        try {
+            CommandRegistry.Registration shared = this.commandApi.commands()
+                    .register("NekoGate-Extensions", commandSpec(key, registration));
+            this.sharedRegistrations.put(key, shared);
+        } catch (RuntimeException error) {
+            this.commands.remove(key, registration);
+            throw error;
+        }
+
+        return () -> {
+            this.commands.remove(key, registration);
+            CommandRegistry.Registration shared = this.sharedRegistrations.remove(key);
+            if (shared != null) shared.close();
+        };
+    }
+
+    private CommandSpec commandSpec(String name, Registration registration) {
+        CommandSpec.Builder root = CommandSpec.command(name)
+                .requires(registration.permission())
+                .executes(context -> executeShared(registration, context))
+                .argument("arguments", ArgumentKind.GREEDY_STRING,
+                        arguments -> arguments.executes(context -> executeShared(registration, context)));
+
+        for (String childName : registration.subcommands()) {
+            root.literal(childName, child -> {
+                child.executes(context -> executeShared(registration, context));
+                child.argument("arguments", ArgumentKind.GREEDY_STRING,
+                        arguments -> arguments.executes(context -> executeShared(registration, context)));
+            });
+        }
+        return root.build();
+    }
+
+    private void executeShared(Registration registration,
+                               cn.xd1137.viaproxy.commandapi.CommandContext context) {
+        if (!(context.sender() instanceof ProxyConnection connection)
+                || connection.getGameProfile() == null
+                || connection.getGameProfile().getName() == null) {
+            return;
+        }
+        var profile = connection.getGameProfile();
+        NekoGateAPI.Player player = new NekoGateAPI.Player(profile.getId(), profile.getName());
+        Consumer<String> reply = message -> this.players.sendMessage(player.name(), message);
+        dispatch(player, context.input(), reply, this.authentication.isAuthenticated(player));
     }
 
     /** Returns extension commands and their literal children visible to this player. */
@@ -76,9 +136,9 @@ final class NekoGateCommandManager implements NekoGateAPI.CommandRegistry {
         return Map.copyOf(visible);
     }
 
-    /** Returns true when the input belongs to a registered extension command. */
+    /** Retained as the single executor path for both legacy and shared API dispatch. */
     boolean dispatch(NekoGateAPI.Player player, String input, Consumer<String> reply,
-                      boolean authenticated) {
+                     boolean authenticated) {
         if (player == null || player.name() == null || input == null) return false;
         List<String> tokens = tokenize(input);
         if (tokens.isEmpty()) return false;

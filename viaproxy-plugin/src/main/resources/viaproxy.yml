@@ -3,3 +3,5 @@ version: "1.0.0"
 author: "MITS-CN"
 main: "cn.mits.nekogate.ViaProxyChatPlugin"
 min-version: "3.4.0"
+depends:
+  - "ViaProxy-CommandAPI"

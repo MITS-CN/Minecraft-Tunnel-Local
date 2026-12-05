@@ -174,11 +174,8 @@ final class PlayerActivityPacketHandler extends PacketHandler {
                 logKeepAliveDiagnostic("handleP2S", type, unknown.packetId,
                         unknown.data == null ? 0 : unknown.data.length);
             }
-            if (type == MCPackets.S2C_COMMANDS && this.extensionApi != null) {
-                byte[] rewritten = BrigadierCommandTree.appendCommands(
-                        unknown.data, this.extensionApi.visibleCommands(apiPlayer()));
-                if (rewritten != unknown.data) unknown.data = rewritten;
-            }
+            // Declare Commands is now owned by ViaProxy-CommandAPI. Keep this
+            // handler focused on activity observation and NekoGate auth commands.
             if (serverProtocol == ProtocolVersion.v1_21_11.getVersion()
                     || serverProtocol >= MCVersion.v26_3) {
                 if (type == MCPackets.S2C_PLAYER_INFO_UPDATE) {

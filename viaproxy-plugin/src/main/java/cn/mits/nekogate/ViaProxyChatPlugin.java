@@ -18,6 +18,8 @@ import net.raphimc.viaproxy.plugins.events.ConnectEvent;
 import net.lenni0451.lambdaevents.EventHandler;
 import net.raphimc.viaproxy.proxy.session.ProxyConnection;
 import cn.mits.nekogate.api.NekoGateAPI;
+import cn.xd1137.viaproxy.commandapi.CommandAPI;
+import cn.xd1137.viaproxy.commandapi.CommandRegistry;
 
 
 import java.io.*;
@@ -48,6 +50,7 @@ public final class ViaProxyChatPlugin extends ViaProxyPlugin {
     private volatile NekoGateExtensionLoader extensionLoader;
     private volatile NekoGateAuthService authService;
     private volatile NekoGatePermissionManager permissionManager;
+    private volatile CommandRegistry.Registration ngCommandRegistration;
 
     @Override
     public void onEnable() {
@@ -58,7 +61,12 @@ public final class ViaProxyChatPlugin extends ViaProxyPlugin {
         this.extensionEvents = new NekoGateEventBus();
         NekoGatePermissionManager permissions = new NekoGatePermissionManager(dataDirectory.resolve("permissions.properties"));
         this.permissionManager = permissions;
-        NekoGateCommandManager commands = new NekoGateCommandManager(permissions);
+        CommandAPI sharedCommandApi = CommandAPI.get();
+        sharedCommandApi.setPermissionProvider((session, permission) ->
+                permissions.has(new NekoGateAPI.Player(session.id(), session.username()), permission));
+        this.ngCommandRegistration = sharedCommandApi.commands()
+                .register("NekoGate", NekoGateCommandTree.create());
+
         NekoGateApiImpl.PlayerService playerService = new NekoGateApiImpl.PlayerService() {
             @Override public List<NekoGateAPI.Player> onlinePlayers() {
                 return ViaProxyChatPlugin.this.onlinePlayers();
@@ -77,6 +85,8 @@ public final class ViaProxyChatPlugin extends ViaProxyPlugin {
                 return ViaProxyChatPlugin.this.kickPlayer(playerName, reason);
             }
         };
+        NekoGateCommandManager commands = new NekoGateCommandManager(
+                permissions, playerService, this.authService, sharedCommandApi);
         DisplayNameManager displayNames = new DisplayNameManager(resolveDisplayNameFile(dataDirectory), playerService);
         this.extensionApi = new NekoGateApiImpl(dataDirectory, this.extensionEvents,
                 playerService, this.activityLogger::logExtensionEvent, commands, permissions, displayNames, this.authService);
@@ -112,6 +122,9 @@ public final class ViaProxyChatPlugin extends ViaProxyPlugin {
         if (server != null) try { server.close(); } catch (IOException ignored) { }
         NekoGateExtensionLoader loader = this.extensionLoader;
         if (loader != null) loader.close();
+        CommandRegistry.Registration ngRegistration = this.ngCommandRegistration;
+        this.ngCommandRegistration = null;
+        if (ngRegistration != null) ngRegistration.close();
         NekoGateAuthService auth = this.authService;
         if (auth != null) auth.close();
         NekoGateEventBus events = this.extensionEvents;

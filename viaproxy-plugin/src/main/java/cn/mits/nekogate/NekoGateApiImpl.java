@@ -71,8 +71,9 @@ final class NekoGateApiImpl implements NekoGateAPI {
                 this.players.sendMessage(player.name(), message);
             }
         };
-        if (this.authentication.handleCommand(player, input, sessionId, reply)) return true;
-        return this.commands.dispatch(player, input, reply, this.authentication.isAuthenticated(sessionId));
+        // Authentication commands remain in NekoGate's connection-aware handler.
+        // Extension command roots are registered and executed by ViaProxy-CommandAPI.
+        return this.authentication.handleCommand(player, input, sessionId, reply);
     }
     void openAuthSession(String sessionId) { this.authentication.openConnection(sessionId); }
     void disconnectAuthSession(String sessionId) { this.authentication.disconnect(sessionId); }

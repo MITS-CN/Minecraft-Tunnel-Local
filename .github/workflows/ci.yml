@@ -3,7 +3,7 @@ name: Rust CI
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, feature/shared-command-api]
   workflow_dispatch:
 
 permissions:
@@ -20,22 +20,17 @@ jobs:
     steps:
       - name: Check out source
         uses: actions/checkout@v4
-
       - name: Install stable Rust
         uses: dtolnay/rust-toolchain@stable
-
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
           python-version: '3.x'
-
-
       - name: Install JDK
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
-
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
@@ -51,17 +46,20 @@ jobs:
             exit 1
           }
           python -m py_compile scripts/update-viaproxy.py
-
-
+      - name: Check out shared command API
+        uses: actions/checkout@v4
+        with:
+          repository: XD1137/ViaProxy-CommandAPI
+          ref: feature/command-api-core
+          path: ViaProxy-CommandAPI
+      - name: Build shared command API
+        working-directory: ViaProxy-CommandAPI
+        run: gradle clean build --no-daemon
       - name: Build ViaProxy plugin
-        run: gradle -p viaproxy-plugin build
-
+        run: gradle -p viaproxy-plugin build -PcommandApiJar="${{ github.workspace }}/ViaProxy-CommandAPI/build/libs/ViaProxy-CommandAPI-0.1.0-SNAPSHOT.jar"
       - name: Cache Cargo
         uses: Swatinem/rust-cache@v2
-
-      # Keep formatting out of the gate until the existing codebase is formatted.
       - name: Compile
         run: cargo check --locked
-
       - name: Run tests
         run: cargo test --locked
