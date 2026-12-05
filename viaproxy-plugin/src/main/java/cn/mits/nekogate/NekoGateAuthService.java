@@ -112,22 +112,34 @@ final class NekoGateAuthService implements NekoGateAPI.AuthenticationService, Au
 
     boolean handleCommand(NekoGateAPI.Player player, String input, String sessionId, Consumer<String> reply) {
         if (player == null || player.name() == null || input == null || sessionId == null) return false;
-        if (!this.activeConnections.contains(sessionId)) return false;
         List<String> tokens = NekoGateCommandManager.tokenize(input);
         if (tokens.isEmpty()) return false;
         String root = tokens.get(0).toLowerCase(Locale.ROOT);
         int namespace = root.lastIndexOf(':');
         if (namespace >= 0) root = root.substring(namespace + 1);
         if (!root.equals("ng")) return false;
-        Consumer<String> send = reply == null ? ignored -> { } : reply;
+
         String sub = tokens.size() > 1 ? tokens.get(1).toLowerCase(Locale.ROOT) : "help";
         List<String> args = tokens.size() > 2 ? tokens.subList(2, tokens.size()) : List.of();
+        if (!this.activeConnections.contains(sessionId)) {
+            commandDiagnostic("stage=auth_handler result=inactive_session sub=" + sub
+                    + " argCount=" + args.size());
+            return false;
+        }
+
+        commandDiagnostic("stage=auth_handler result=received sub=" + sub
+                + " argCount=" + args.size());
+        Consumer<String> send = reply == null ? ignored -> { } : reply;
 
         // /ng start and /ng exit belong to the optional Login-Hall plugin.
         // Let its connection-specific packet handler process either transfer.
-        if (sub.equals("start") || sub.equals("exit")) return false;
+        if (sub.equals("start") || sub.equals("exit")) {
+            commandDiagnostic("stage=auth_handler result=pass_through sub=" + sub);
+            return false;
+        }
 
         if (!allowAttempt(sessionId)) {
+            commandDiagnostic("stage=auth_handler result=rate_limited sub=" + sub);
             send.accept("§cPlease wait before using another NekoGate authentication command.");
             return true;
         }
@@ -151,7 +163,12 @@ final class NekoGateAuthService implements NekoGateAPI.AuthenticationService, Au
             case "help" -> send.accept("§eNekoGate: /ng register <account> <password> <confirm>, /ng login <account> <password>, /ng logout, /ng changepassword <old> <new>, /ng status");
             default -> send.accept("§eUnknown NekoGate subcommand. Use /ng for help.");
         }
+        commandDiagnostic("stage=auth_handler result=handled sub=" + sub);
         return true;
+    }
+
+    private static void commandDiagnostic(String message) {
+        System.out.println("[NekoGate][COMMAND-DIAG] " + message);
     }
 
     private boolean allowAttempt(String sessionId) {

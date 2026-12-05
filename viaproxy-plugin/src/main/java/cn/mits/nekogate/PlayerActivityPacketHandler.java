@@ -139,8 +139,7 @@ final class PlayerActivityPacketHandler extends PacketHandler {
                 this.logger.logCommand(player, uuid, safeCommand);
                 publish(new NekoGateEvents.Command(Instant.now(), apiPlayer(), safeCommand));
                 logWhisperCommand(player, uuid, normalized);
-                if (this.extensionApi != null && this.extensionApi.dispatchCommand(
-                        apiPlayer(), normalized, this.authSessionId)) return false;
+                if (dispatchExtensionCommand(normalized, "decoded_chat_command")) return false;
             }
         } else {
             String message = readString(packet, "message");
@@ -150,8 +149,7 @@ final class PlayerActivityPacketHandler extends PacketHandler {
                 this.logger.logCommand(player, uuid, safeCommand);
                 publish(new NekoGateEvents.Command(Instant.now(), apiPlayer(), safeCommand));
                 logWhisperCommand(player, uuid, message);
-                if (this.extensionApi != null && this.extensionApi.dispatchCommand(
-                        apiPlayer(), message, this.authSessionId)) return false;
+                if (dispatchExtensionCommand(message, "decoded_chat_message")) return false;
             } else {
                 this.logger.logChat(player, uuid, message);
                 publish(new NekoGateEvents.Chat(Instant.now(), apiPlayer(), message));
@@ -929,12 +927,39 @@ final class PlayerActivityPacketHandler extends PacketHandler {
             publish(new NekoGateEvents.Command(Instant.now(), apiPlayer(), safeCommand));
             markLoginAttempt(command);
             logWhisperCommand(player, playerUuid(), command);
-            return this.extensionApi == null || !this.extensionApi.dispatchCommand(
-                    apiPlayer(), command, this.authSessionId);
+            return !dispatchExtensionCommand(command, type.name());
         } catch (RuntimeException ignored) {
             // Malformed or version-specific payloads must never affect packet forwarding.
             return true;
         }
+    }
+
+    /**
+     * Routes a command to the connection-aware NekoGate handler and logs only
+     * the /ng subcommand and routing result. Authentication arguments are never logged.
+     */
+    private boolean dispatchExtensionCommand(String command, String packetType) {
+        String subcommand = nekoGateSubcommand(command);
+        boolean apiAvailable = this.extensionApi != null;
+        boolean handled = apiAvailable
+                && this.extensionApi.dispatchCommand(apiPlayer(), command, this.authSessionId);
+        if (subcommand != null) {
+            System.out.println("[NekoGate][COMMAND-DIAG] stage=packet_dispatch packet="
+                    + packetType + " sub=" + subcommand
+                    + " apiAvailable=" + apiAvailable + " handled=" + handled);
+        }
+        return handled;
+    }
+
+    private static String nekoGateSubcommand(String command) {
+        if (command == null) return null;
+        List<String> tokens = NekoGateCommandManager.tokenize(command);
+        if (tokens.isEmpty()) return null;
+        String root = tokens.get(0).toLowerCase(Locale.ROOT);
+        int namespace = root.lastIndexOf(':');
+        if (namespace >= 0) root = root.substring(namespace + 1);
+        if (!root.equals("ng")) return null;
+        return tokens.size() > 1 ? tokens.get(1).toLowerCase(Locale.ROOT) : "help";
     }
 
     private void markLoginAttempt(String command) {

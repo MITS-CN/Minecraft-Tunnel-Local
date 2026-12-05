@@ -50,7 +50,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: XD1137/ViaProxy-CommandAPI
-          ref: feature/command-api-core
+          ref: main
           path: ViaProxy-CommandAPI
       - name: Build shared command API
         working-directory: ViaProxy-CommandAPI
