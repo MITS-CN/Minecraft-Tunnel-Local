@@ -123,9 +123,9 @@ final class NekoGateAuthService implements NekoGateAPI.AuthenticationService, Au
         String sub = tokens.size() > 1 ? tokens.get(1).toLowerCase(Locale.ROOT) : "help";
         List<String> args = tokens.size() > 2 ? tokens.subList(2, tokens.size()) : List.of();
 
-        // /ng start belongs to the optional Login-Hall plugin. Let the next
-        // ViaProxy packet handler process it instead of consuming it here.
-        if (sub.equals("start")) return false;
+        // /ng start and /ng exit belong to the optional Login-Hall plugin.
+        // Let its connection-specific packet handler process either transfer.
+        if (sub.equals("start") || sub.equals("exit")) return false;
 
         if (!allowAttempt(sessionId)) {
             send.accept("§cPlease wait before using another NekoGate authentication command.");
