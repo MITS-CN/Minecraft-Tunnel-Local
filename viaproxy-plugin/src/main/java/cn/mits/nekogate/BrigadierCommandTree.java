@@ -140,7 +140,11 @@ final class BrigadierCommandTree {
                     boolean terminal = i == arguments.length - 1;
                     output.writeByte(terminal ? 0x06 : 0x02);
                     PacketTypes.writeVarInt(output, terminal ? 0 : 1);
-                    if (!terminal) PacketTypes.writeVarInt(output, nodeIndex + i + 1);
+                    if (!terminal) {
+                        // nodeIndex already points at this argument node. Link it to
+                        // the immediately following argument node exactly once.
+                        PacketTypes.writeVarInt(output, nodeIndex + 1);
+                    }
                     PacketTypes.writeString(output, arguments[i]);
 
                     // Parser is a numeric registry VarInt, NOT "brigadier:string".
