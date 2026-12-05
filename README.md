@@ -64,7 +64,19 @@ cd SerVer-MInecraft-NEXT
 
 首次启动会自动下载官方最新成功构建。若服务器无法联网，可手动将 `ViaProxy.jar` 或 `ViaProxy-3.4.14.jar` 放在项目根目录。
 
-### 3. 启动
+### 3. 安装共享命令 API
+
+NekoGate 现在依赖独立的 ViaProxy-CommandAPI。首次启动前，在项目同级目录构建并安装：
+
+```powershell
+git clone https://github.com/XD1137/ViaProxy-CommandAPI.git ..\\ViaProxy-CommandAPI
+gradle -p ..\\ViaProxy-CommandAPI clean build
+Copy-Item ..\\ViaProxy-CommandAPI\\build\\libs\\ViaProxy-CommandAPI-0.1.0-SNAPSHOT.jar .\\plugins\\
+```
+
+确保 `plugins/ViaProxy-CommandAPI-0.1.0-SNAPSHOT.jar` 与 NekoGate 插件同时存在。ViaProxy 会按插件依赖顺序先加载共享 API，再加载 NekoGate。
+
+### 4. 启动
 
 ```powershell
 cargo run --release
