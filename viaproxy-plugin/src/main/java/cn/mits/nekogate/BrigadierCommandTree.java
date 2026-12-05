@@ -209,16 +209,16 @@ final class BrigadierCommandTree {
                     36, 37, 38, 39, 40, 41, 42, 49, 50, 51, 52, 53, 54, 55, 56:
                 return true;
             case 1:
-                skipNumericBounds(input, true);
+                skipFloatBounds(input);
                 return true;
             case 2:
-                skipNumericBounds(input, false);
+                skipDoubleBounds(input);
                 return true;
             case 3:
-                skipNumericBounds(input, true);
+                skipIntBounds(input);
                 return true;
             case 4:
-                skipNumericBounds(input, false);
+                skipLongBounds(input);
                 return true;
             case 5:
                 PacketTypes.readVarInt(input);
@@ -237,16 +237,32 @@ final class BrigadierCommandTree {
         }
     }
 
-    private static void skipNumericBounds(ByteBuf input, boolean floatingPoint) {
-        int flags = input.readUnsignedByte();
-        if ((flags & 0x01) != 0) {
-            if (floatingPoint) input.readFloat();
-            else input.readInt();
-        }
-        if ((flags & 0x02) != 0) {
-            if (floatingPoint) input.readFloat();
-            else input.readInt();
-        }
+    private static int readBoundFlags(ByteBuf input) {
+        return input.readUnsignedByte();
+    }
+
+    private static void skipFloatBounds(ByteBuf input) {
+        int flags = readBoundFlags(input);
+        if ((flags & 0x01) != 0) input.readFloat();
+        if ((flags & 0x02) != 0) input.readFloat();
+    }
+
+    private static void skipDoubleBounds(ByteBuf input) {
+        int flags = readBoundFlags(input);
+        if ((flags & 0x01) != 0) input.readDouble();
+        if ((flags & 0x02) != 0) input.readDouble();
+    }
+
+    private static void skipIntBounds(ByteBuf input) {
+        int flags = readBoundFlags(input);
+        if ((flags & 0x01) != 0) input.readInt();
+        if ((flags & 0x02) != 0) input.readInt();
+    }
+
+    private static void skipLongBounds(ByteBuf input) {
+        int flags = readBoundFlags(input);
+        if ((flags & 0x01) != 0) input.readLong();
+        if ((flags & 0x02) != 0) input.readLong();
     }
 
     private static boolean hasAuthenticationArguments(String command) {
