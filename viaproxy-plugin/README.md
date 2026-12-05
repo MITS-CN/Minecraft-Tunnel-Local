@@ -11,7 +11,7 @@ The plugin receives local NekoGate console messages and sends a Minecraft 1.19.1
 Requires JDK 17+, Gradle, and a built ViaProxy-CommandAPI JAR:
 
     gradle -p ../ViaProxy-CommandAPI clean build
-    gradle -p viaproxy-plugin clean build -PcommandApiJar=../ViaProxy-CommandAPI/build/libs/ViaProxy-CommandAPI-0.1.0-SNAPSHOT.jar
+    gradle -p viaproxy-plugin clean build -PcommandApiJar=../../ViaProxy-CommandAPI/build/libs/ViaProxy-CommandAPI-0.1.0-SNAPSHOT.jar
 
 The resulting JARs are:
 
