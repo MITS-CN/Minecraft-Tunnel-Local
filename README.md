@@ -70,7 +70,7 @@ NekoGate 现在依赖独立的 ViaProxy-CommandAPI。首次启动前，在项目
 
 ```powershell
 git clone https://github.com/XD1137/ViaProxy-CommandAPI.git ..\\ViaProxy-CommandAPI
-gradle -p ..\\ViaProxy-CommandAPI clean build
+git -C ..\\ViaProxy-CommandAPI checkout feature/command-api-core
 Copy-Item ..\\ViaProxy-CommandAPI\\build\\libs\\ViaProxy-CommandAPI-0.1.0-SNAPSHOT.jar .\\plugins\\
 ```
 
