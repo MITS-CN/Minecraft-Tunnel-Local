@@ -8,8 +8,13 @@ import java.util.function.Consumer;
 
 final class NekoGateEventBus implements NekoGateAPI.EventBus {
     private record Handler<T>(Consumer<? super T> listener) { }
+    private final NekoGateDiagnosticLogger diagnostics;
     private final java.util.concurrent.ConcurrentMap<Class<?>, CopyOnWriteArrayList<Handler<?>>> handlers =
             new java.util.concurrent.ConcurrentHashMap<>();
+
+    NekoGateEventBus(NekoGateDiagnosticLogger diagnostics) {
+        this.diagnostics = diagnostics;
+    }
 
     @Override
     public <T> NekoGateAPI.Subscription subscribe(Class<T> eventType, Consumer<? super T> listener) {
@@ -39,7 +44,9 @@ final class NekoGateEventBus implements NekoGateAPI.EventBus {
             try {
                 ((Consumer<Object>) raw.listener()).accept(event);
             } catch (Throwable error) {
-                System.err.println("[NekoGate] Extension event listener failed: " + error);
+                if (this.diagnostics != null) this.diagnostics.error("extension.event_listener_failed",
+                        java.util.Map.of("eventType", event.getClass().getName(),
+                                "listener", raw.listener().getClass().getName()), error);
             }
         }
     }
