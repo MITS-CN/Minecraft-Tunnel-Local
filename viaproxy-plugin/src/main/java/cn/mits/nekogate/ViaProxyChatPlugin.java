@@ -48,6 +48,7 @@ public final class ViaProxyChatPlugin extends ViaProxyPlugin {
     private volatile Connection database;
     private final Object databaseLock = new Object();
     private volatile PlayerActivityLogger activityLogger;
+    private volatile NekoGateDiagnosticLogger diagnosticLogger;
     private volatile NekoGateEventBus extensionEvents;
     private volatile NekoGateApiImpl extensionApi;
     private volatile NekoGateExtensionLoader extensionLoader;
@@ -58,10 +59,11 @@ public final class ViaProxyChatPlugin extends ViaProxyPlugin {
     @Override
     public void onEnable() {
         Path dataDirectory = Path.of("plugins", "NekoGate");
+        this.diagnosticLogger = new NekoGateDiagnosticLogger(dataDirectory);
         this.activityLogger = new PlayerActivityLogger(dataDirectory);
         openDatabase();
         this.authService = new NekoGateAuthService(dataDirectory.resolve("auth.sqlite3"), dataDirectory.resolve("auth.properties"));
-        this.extensionEvents = new NekoGateEventBus();
+        this.extensionEvents = new NekoGateEventBus(this.diagnosticLogger);
         NekoGatePermissionManager permissions = new NekoGatePermissionManager(dataDirectory.resolve("permissions.properties"));
         this.permissionManager = permissions;
         CommandAPI sharedCommandApi = CommandAPI.get();
@@ -93,7 +95,7 @@ public final class ViaProxyChatPlugin extends ViaProxyPlugin {
         DisplayNameManager displayNames = new DisplayNameManager(resolveDisplayNameFile(dataDirectory), playerService);
         this.extensionApi = new NekoGateApiImpl(dataDirectory, this.extensionEvents,
                 playerService, this.activityLogger::logExtensionEvent, commands, permissions, displayNames, this.authService);
-        this.extensionLoader = new NekoGateExtensionLoader();
+        this.extensionLoader = new NekoGateExtensionLoader(this.diagnosticLogger);
         this.extensionLoader.load(dataDirectory.resolve("extensions"), this.extensionApi);
         ViaProxy.EVENT_MANAGER.register(new ActivityListener());
         int port = readPort();
@@ -133,6 +135,9 @@ public final class ViaProxyChatPlugin extends ViaProxyPlugin {
         NekoGateEventBus events = this.extensionEvents;
         if (events != null) events.clear();
         closeDatabase();
+        NekoGateDiagnosticLogger diagnostics = this.diagnosticLogger;
+        this.diagnosticLogger = null;
+        if (diagnostics != null) diagnostics.close();
     }
 
     private static Path resolveDisplayNameFile(Path dataDirectory) {
@@ -464,7 +469,14 @@ public final class ViaProxyChatPlugin extends ViaProxyPlugin {
                         packet -> packet.write(Types.TRUSTED_TAG, subtitleComponent));
                 return sentTimes && sentTitle && sentSubtitle;
             } catch (Throwable error) {
-                System.err.println("[NekoGate] Failed to inject title for " + target + ": " + error);
+                NekoGateDiagnosticLogger diagnostics = this.diagnosticLogger;
+                if (diagnostics != null) diagnostics.error("packet_injection.title_failed", Map.of(
+                        "player", target,
+                        "clientProtocol", String.valueOf(connection.getClientVersion()),
+                        "serverProtocol", String.valueOf(connection.getServerVersion()),
+                        "packet", "SET_TITLE_TEXT/SET_SUBTITLE_TEXT/SET_TITLES_ANIMATION",
+                        "clientState", String.valueOf(connection.getC2pConnectionState()),
+                        "serverState", String.valueOf(connection.getP2sConnectionState())), error);
                 return false;
             }
         }
@@ -571,8 +583,16 @@ public final class ViaProxyChatPlugin extends ViaProxyPlugin {
                 packet.write(Types.TRUSTED_TAG, component);
                 packet.write(Types.BOOLEAN, false);
             });
-        } catch (Throwable e) {
-            System.err.println("[NekoGate] Failed to inject chat: " + e);
+        } catch (Throwable error) {
+            NekoGateDiagnosticLogger diagnostics = this.diagnosticLogger;
+            if (diagnostics != null) diagnostics.error("packet_injection.chat_failed", Map.of(
+                    "player", String.valueOf(connection.getGameProfile() == null ? null : connection.getGameProfile().getName()),
+                    "clientProtocol", String.valueOf(connection.getClientVersion()),
+                    "serverProtocol", String.valueOf(connection.getServerVersion()),
+                    "packet", "SYSTEM_CHAT",
+                    "clientState", String.valueOf(connection.getC2pConnectionState()),
+                    "serverState", String.valueOf(connection.getP2sConnectionState()),
+                    "messageLength", message == null ? -1 : message.length()), error);
             return false;
         }
     }

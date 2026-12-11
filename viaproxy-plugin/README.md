@@ -6,6 +6,19 @@ NekoProxy does not require Login-Hall. Its second TCP entry point is disabled by
 
 The plugin receives local NekoGate console messages and sends a Minecraft 1.19.1-base System Chat packet through ViaVersion's VersionedPacketTransformer. ViaVersion performs client-version translation; Rust no longer guesses packet IDs or chat encodings. The in-game command tree, command dispatch, and completion packet handling are provided by the required ViaProxy-CommandAPI plugin.
 
+## Diagnostic logs
+
+NekoGate diagnostic logging is enabled by default and writes detailed exceptions to files instead of the terminal.
+
+- Configuration: `plugins/NekoGate/diagnostics.properties`
+- Default: `diagnostics.enabled=true`
+- Active log: `plugins/NekoGate/logs/diagnostics-current.log`
+- Archives: `plugins/NekoGate/logs/diagnostics-YYYYMMDD-HHmmss-SSS.zip`
+
+The active log is compressed into a ZIP archive on clean shutdown, when it reaches 8 MiB, and on the next startup if the previous process exited unexpectedly. Each archive contains `diagnostics.log`. Disable it by setting `diagnostics.enabled=false`.
+
+Packet-injection failures include the full Java stack trace and context such as player, client/backend protocol, packet type, and connection states. Extension enable/disable and event-listener failures are also captured. Diagnostic logging does not write to stdout/stderr.
+
 ## Build
 
 Requires JDK 17+, Gradle, and a built ViaProxy-CommandAPI JAR:
