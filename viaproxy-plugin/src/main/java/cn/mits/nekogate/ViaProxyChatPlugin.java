@@ -572,11 +572,13 @@ public final class ViaProxyChatPlugin extends ViaProxyPlugin {
         return this.packetInjections.computeIfAbsent(serverVersion, this::createClientboundPacketInjection);
     }
 
-    @SuppressWarnings("rawtypes")
+    @SuppressWarnings("unchecked")
     private ClientboundPacketInjection createClientboundPacketInjection(ProtocolVersion serverVersion) {
         if (serverVersion.equals(ProtocolVersion.v1_21_11)) {
-            VersionedPacketTransformer transformer = Via.getManager().getProtocolManager().createPacketTransformer(
-                    serverVersion, ClientboundPackets1_21_11.class, null);
+            VersionedPacketTransformer<ClientboundPacketType, ?> transformer =
+                    (VersionedPacketTransformer<ClientboundPacketType, ?>) (VersionedPacketTransformer<?, ?>)
+                            Via.getManager().getProtocolManager().createPacketTransformer(
+                                    serverVersion, ClientboundPackets1_21_11.class, null);
             return new ClientboundPacketInjection(transformer,
                     ClientboundPackets1_21_11.SYSTEM_CHAT,
                     ClientboundPackets1_21_11.SET_TITLES_ANIMATION,
@@ -584,8 +586,10 @@ public final class ViaProxyChatPlugin extends ViaProxyPlugin {
                     ClientboundPackets1_21_11.SET_SUBTITLE_TEXT);
         }
         if (serverVersion.equals(ProtocolVersion.v26_3)) {
-            VersionedPacketTransformer transformer = Via.getManager().getProtocolManager().createPacketTransformer(
-                    serverVersion, ClientboundPackets26_3.class, null);
+            VersionedPacketTransformer<ClientboundPacketType, ?> transformer =
+                    (VersionedPacketTransformer<ClientboundPacketType, ?>) (VersionedPacketTransformer<?, ?>)
+                            Via.getManager().getProtocolManager().createPacketTransformer(
+                                    serverVersion, ClientboundPackets26_3.class, null);
             return new ClientboundPacketInjection(transformer,
                     ClientboundPackets26_3.SYSTEM_CHAT,
                     ClientboundPackets26_3.SET_TITLES_ANIMATION,
@@ -595,9 +599,8 @@ public final class ViaProxyChatPlugin extends ViaProxyPlugin {
         throw new IllegalStateException("Unsupported backend protocol version for packet injection: " + serverVersion);
     }
 
-    @SuppressWarnings("rawtypes")
     private record ClientboundPacketInjection(
-            VersionedPacketTransformer transformer,
+            VersionedPacketTransformer<ClientboundPacketType, ?> transformer,
             ClientboundPacketType systemChat,
             ClientboundPacketType titleAnimation,
             ClientboundPacketType titleText,
