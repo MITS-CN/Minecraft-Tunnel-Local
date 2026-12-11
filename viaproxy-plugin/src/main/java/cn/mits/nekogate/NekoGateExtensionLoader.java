@@ -16,6 +16,11 @@ import java.util.ServiceLoader;
 final class NekoGateExtensionLoader implements AutoCloseable {
     private final List<NekoGateExtension> loaded = new ArrayList<>();
     private URLClassLoader classLoader;
+    private final NekoGateDiagnosticLogger diagnostics;
+
+    NekoGateExtensionLoader(NekoGateDiagnosticLogger diagnostics) {
+        this.diagnostics = diagnostics;
+    }
 
     void load(Path directory, NekoGateAPI api) {
         try {
@@ -41,12 +46,13 @@ final class NekoGateExtensionLoader implements AutoCloseable {
                     this.loaded.add(extension);
                     System.out.println("[NekoGate] Enabled extension: " + extension.getClass().getName());
                 } catch (Throwable error) {
-                    System.err.println("[NekoGate] Extension failed to enable (" +
-                            extension.getClass().getName() + "): " + error);
+                    if (this.diagnostics != null) this.diagnostics.error("extension.enable_failed",
+                            java.util.Map.of("extension", extension.getClass().getName()), error);
                 }
             }
         } catch (Throwable error) {
-            System.err.println("[NekoGate] Could not load Java extensions: " + error);
+            if (this.diagnostics != null) this.diagnostics.error("extension.discovery_failed",
+                    java.util.Map.of("directory", directory.toAbsolutePath()), error);
         }
     }
 
@@ -56,14 +62,17 @@ final class NekoGateExtensionLoader implements AutoCloseable {
             NekoGateExtension extension = this.loaded.get(i);
             try { extension.onDisable(); }
             catch (Throwable error) {
-                System.err.println("[NekoGate] Extension failed to disable (" +
-                        extension.getClass().getName() + "): " + error);
+                if (this.diagnostics != null) this.diagnostics.error("extension.disable_failed",
+                        java.util.Map.of("extension", extension.getClass().getName()), error);
             }
         }
         this.loaded.clear();
         if (this.classLoader != null) {
             try { this.classLoader.close(); }
-            catch (IOException error) { System.err.println("[NekoGate] Could not close extension classloader: " + error); }
+            catch (IOException error) {
+                if (this.diagnostics != null) this.diagnostics.error("extension.classloader_close_failed",
+                        java.util.Map.of(), error);
+            }
             this.classLoader = null;
         }
     }
