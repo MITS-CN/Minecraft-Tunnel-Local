@@ -98,6 +98,7 @@ public final class ViaProxyChatPlugin extends ViaProxyPlugin {
         this.extensionLoader = new NekoGateExtensionLoader(this.diagnosticLogger);
         this.extensionLoader.load(dataDirectory.resolve("extensions"), this.extensionApi);
         ViaProxy.EVENT_MANAGER.register(new ActivityListener());
+        ViaProxy.EVENT_MANAGER.register(new NekoGateConnectionDiagnosticListener(this.diagnosticLogger));
         int port = readPort();
         try {
             ServerSocket server = new ServerSocket();
