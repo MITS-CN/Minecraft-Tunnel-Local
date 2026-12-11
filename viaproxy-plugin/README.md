@@ -17,7 +17,7 @@ NekoGate diagnostic logging is enabled by default and writes detailed exceptions
 
 The active log is compressed into a ZIP archive on clean shutdown, when it reaches 8 MiB, and on the next startup if the previous process exited unexpectedly. Each archive contains `diagnostics.log`. Disable it by setting `diagnostics.enabled=false`.
 
-Packet-injection failures include the full Java stack trace and context such as player, client/backend protocol, packet type, and connection states. Extension enable/disable and event-listener failures are also captured. Diagnostic logging does not write to stdout/stderr.
+Packet-injection failures include the full Java stack trace and context such as player, client/backend protocol, packet type, and connection states. Extension enable/disable and event-listener failures are also captured. Each established connection records its initial state and which side (client or backend) closed first, both channel states, the last 24 observed packet types, and decoded backend Disconnect packet fields when available. Pipeline exceptions that reach the diagnostic observer include their full Java stack trace. Chat contents and authentication command arguments are not included in connection packet summaries. Diagnostic logging does not write to stdout/stderr.
 
 ## Build
 
