@@ -134,6 +134,7 @@ final class NekoGateDiagnosticLogger implements AutoCloseable {
             zip.closeEntry();
         } catch (IOException error) {
             Files.deleteIfExists(archive);
+            if (Files.exists(this.activeFile)) this.writer = openWriter();
             throw error;
         }
         Files.deleteIfExists(this.activeFile);
