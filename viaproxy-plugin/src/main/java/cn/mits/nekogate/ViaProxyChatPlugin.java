@@ -6,9 +6,11 @@ import com.viaversion.viaversion.libs.gson.JsonObject;
 import com.viaversion.viaversion.libs.gson.JsonParser;
 import com.viaversion.viaversion.api.Via;
 import com.viaversion.viaversion.api.connection.UserConnection;
+import com.viaversion.viaversion.api.protocol.packet.ClientboundPacketType;
 import com.viaversion.viaversion.api.protocol.packet.VersionedPacketTransformer;
 import com.viaversion.viaversion.api.protocol.version.ProtocolVersion;
 import com.viaversion.viaversion.api.type.Types;
+import com.viaversion.viaversion.protocols.v1_21_9to1_21_11.packet.ClientboundPackets1_21_11;
 import com.viaversion.viaversion.protocols.v26_2to26_3.packet.ClientboundPackets26_3;
 import io.netty.channel.Channel;
 import net.raphimc.netminecraft.constants.ConnectionState;
@@ -31,6 +33,7 @@ import java.util.Set;
 import java.util.List;
 import java.util.ArrayList;
 import java.util.Optional;
+import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -39,7 +42,7 @@ public final class ViaProxyChatPlugin extends ViaProxyPlugin {
     private final AtomicBoolean running = new AtomicBoolean();
     private final Set<String> rejectedSessions = ConcurrentHashMap.newKeySet();
     private volatile ServerSocket serverSocket;
-    private volatile VersionedPacketTransformer<ClientboundPackets26_3, ?> chatTransformer;
+    private final Map<ProtocolVersion, ClientboundPacketInjection> packetInjections = new ConcurrentHashMap<>();
     private volatile Connection database;
     private final Object databaseLock = new Object();
     private volatile PlayerActivityLogger activityLogger;
@@ -432,20 +435,20 @@ public final class ViaProxyChatPlugin extends ViaProxyPlugin {
             try {
                 UserConnection user = connection.getUserConnection();
                 if (user == null) return false;
-                VersionedPacketTransformer<ClientboundPackets26_3, ?> transformer = getChatTransformer();
+                ClientboundPacketInjection injection = getClientboundPacketInjection(user);
                 CompoundTag titleComponent = new CompoundTag();
                 titleComponent.putString("text", title);
                 CompoundTag subtitleComponent = new CompoundTag();
                 subtitleComponent.putString("text", subtitle);
-                boolean sentTimes = transformer.scheduleSend(user, ClientboundPackets26_3.SET_TITLES_ANIMATION, packet -> {
+                boolean sentTimes = injection.transformer().scheduleSend(user, injection.titleAnimation(), packet -> {
                     packet.write(Types.INT, Math.max(0, fadeIn));
                     packet.write(Types.INT, Math.max(0, stay));
                     packet.write(Types.INT, Math.max(0, fadeOut));
                 });
-                boolean sentTitle = transformer.scheduleSend(user, ClientboundPackets26_3.SET_TITLE_TEXT,
-                        packet -> packet.write(Types.TAG, titleComponent));
-                boolean sentSubtitle = transformer.scheduleSend(user, ClientboundPackets26_3.SET_SUBTITLE_TEXT,
-                        packet -> packet.write(Types.TAG, subtitleComponent));
+                boolean sentTitle = injection.transformer().scheduleSend(user, injection.titleText(),
+                        packet -> packet.write(Types.TRUSTED_TAG, titleComponent));
+                boolean sentSubtitle = injection.transformer().scheduleSend(user, injection.subtitleText(),
+                        packet -> packet.write(Types.TRUSTED_TAG, subtitleComponent));
                 return sentTimes && sentTitle && sentSubtitle;
             } catch (Throwable error) {
                 System.err.println("[NekoGate] Failed to inject title for " + target + ": " + error);
@@ -550,8 +553,9 @@ public final class ViaProxyChatPlugin extends ViaProxyPlugin {
             if (user == null) return false;
             CompoundTag component = new CompoundTag();
             component.putString("text", message);
-            return getChatTransformer().scheduleSend(user, ClientboundPackets26_3.SYSTEM_CHAT, packet -> {
-                packet.write(Types.TAG, component);
+            ClientboundPacketInjection injection = getClientboundPacketInjection(user);
+            return injection.transformer().scheduleSend(user, injection.systemChat(), packet -> {
+                packet.write(Types.TRUSTED_TAG, component);
                 packet.write(Types.BOOLEAN, false);
             });
         } catch (Throwable e) {
@@ -560,17 +564,44 @@ public final class ViaProxyChatPlugin extends ViaProxyPlugin {
         }
     }
 
-    private VersionedPacketTransformer<ClientboundPackets26_3, ?> getChatTransformer() {
-        VersionedPacketTransformer<ClientboundPackets26_3, ?> current = this.chatTransformer;
-        if (current == null) synchronized (this) {
-            current = this.chatTransformer;
-            if (current == null) {
-                current = Via.getManager().getProtocolManager().createPacketTransformer(
-                        ProtocolVersion.v26_3, ClientboundPackets26_3.class, null);
-                this.chatTransformer = current;
-            }
+    private ClientboundPacketInjection getClientboundPacketInjection(UserConnection user) {
+        ProtocolVersion serverVersion = user.getProtocolInfo().serverProtocolVersion();
+        if (serverVersion == null || !serverVersion.isKnown()) {
+            throw new IllegalStateException("Cannot inject packets for an unknown backend protocol version");
         }
-        return current;
+        return this.packetInjections.computeIfAbsent(serverVersion, this::createClientboundPacketInjection);
+    }
+
+    @SuppressWarnings("rawtypes")
+    private ClientboundPacketInjection createClientboundPacketInjection(ProtocolVersion serverVersion) {
+        if (serverVersion.equals(ProtocolVersion.v1_21_11)) {
+            VersionedPacketTransformer transformer = Via.getManager().getProtocolManager().createPacketTransformer(
+                    serverVersion, ClientboundPackets1_21_11.class, null);
+            return new ClientboundPacketInjection(transformer,
+                    ClientboundPackets1_21_11.SYSTEM_CHAT,
+                    ClientboundPackets1_21_11.SET_TITLES_ANIMATION,
+                    ClientboundPackets1_21_11.SET_TITLE_TEXT,
+                    ClientboundPackets1_21_11.SET_SUBTITLE_TEXT);
+        }
+        if (serverVersion.equals(ProtocolVersion.v26_3)) {
+            VersionedPacketTransformer transformer = Via.getManager().getProtocolManager().createPacketTransformer(
+                    serverVersion, ClientboundPackets26_3.class, null);
+            return new ClientboundPacketInjection(transformer,
+                    ClientboundPackets26_3.SYSTEM_CHAT,
+                    ClientboundPackets26_3.SET_TITLES_ANIMATION,
+                    ClientboundPackets26_3.SET_TITLE_TEXT,
+                    ClientboundPackets26_3.SET_SUBTITLE_TEXT);
+        }
+        throw new IllegalStateException("Unsupported backend protocol version for packet injection: " + serverVersion);
+    }
+
+    @SuppressWarnings("rawtypes")
+    private record ClientboundPacketInjection(
+            VersionedPacketTransformer transformer,
+            ClientboundPacketType systemChat,
+            ClientboundPacketType titleAnimation,
+            ClientboundPacketType titleText,
+            ClientboundPacketType subtitleText) {
     }
     private final class ActivityListener {
         @EventHandler
