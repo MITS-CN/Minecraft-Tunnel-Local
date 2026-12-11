@@ -2,6 +2,7 @@ package cn.mits.nekogate;
 
 import io.netty.channel.Channel;
 import io.netty.channel.ChannelDuplexHandler;
+import io.netty.channel.ChannelInboundHandlerAdapter;
 import io.netty.channel.ChannelHandlerContext;
 import net.raphimc.netminecraft.packet.Packet;
 import net.raphimc.netminecraft.packet.UnknownPacket;
@@ -49,8 +50,12 @@ final class NekoGateConnectionDiagnosticHandler extends PacketHandler {
             backend.closeFuture().addListener(ignored -> recordClose("backend"));
         }
 
+        installCloseObserver(client, "client");
         installExceptionObserver(client, "client");
-        if (backend != null) installExceptionObserver(backend, "backend");
+        if (backend != null) {
+            installCloseObserver(backend, "backend");
+            installExceptionObserver(backend, "backend");
+        }
     }
 
     @Override
@@ -98,6 +103,24 @@ final class NekoGateConnectionDiagnosticHandler extends PacketHandler {
                 "clientState", this.proxyConnection.getC2pConnectionState(),
                 "backendState", this.proxyConnection.getP2sConnectionState(),
                 "recentPackets", recentPacketSnapshot()));
+    }
+
+    private void installCloseObserver(Channel channel, String side) {
+        String name = "nekogate-close-observer-" + side + "-" + Integer.toHexString(System.identityHashCode(this));
+        try {
+            // Inbound channelInactive flows from the pipeline head toward the tail.
+            // Observe it before ViaProxy's own handler closes the opposite channel.
+            channel.pipeline().addFirst(name, new ChannelInboundHandlerAdapter() {
+                @Override
+                public void channelInactive(ChannelHandlerContext ctx) throws Exception {
+                    recordClose(side);
+                    ctx.fireChannelInactive();
+                }
+            });
+        } catch (RuntimeException error) {
+            this.diagnostics.error("connection.close_observer_install_failed",
+                    context("side", side, "player", playerName()), error);
+        }
     }
 
     private void installExceptionObserver(Channel channel, String side) {
