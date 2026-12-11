@@ -46,7 +46,8 @@ final class NekoGateEventBus implements NekoGateAPI.EventBus {
             } catch (Throwable error) {
                 if (this.diagnostics != null) this.diagnostics.error("extension.event_listener_failed",
                         java.util.Map.of("eventType", event.getClass().getName(),
-                                "listener", raw.listener().getClass().getName()), error);
+                                "listener", raw.listener().getClass().getName(),
+                                "eventDetails", String.valueOf(event)), error);
             }
         }
     }
