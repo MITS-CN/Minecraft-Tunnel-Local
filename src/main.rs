@@ -16,7 +16,6 @@ use logger::Logger;
 use proxy::Players;
 
 const DEFAULT_LISTEN: &str = "0.0.0.0:25565";
-const DEFAULT_TARGET: &str = "127.0.0.1:25565";
 const DEFAULT_MOTD: &str = "NekoProxy Minecraft Gateway";
 
 const BANNER: &str = r#"
@@ -35,7 +34,7 @@ NekoProxy  ·  powered by Rust + ViaProxy
 struct Args {
     listen: String,
     game_listen: Option<String>,
-    target: String,
+    target: Option<String>,
     motd: String,
     lan_ip: Option<String>,
     no_broadcast: bool,
@@ -48,7 +47,7 @@ fn parse_args() -> Args {
     let mut a = Args {
         listen: DEFAULT_LISTEN.to_string(),
         game_listen: None,
-        target: DEFAULT_TARGET.to_string(),
+        target: None,
         motd: DEFAULT_MOTD.to_string(),
         lan_ip: None,
         no_broadcast: false,
@@ -61,13 +60,13 @@ fn parse_args() -> Args {
         match args[i].as_str() {
             "--listen" if i + 1 < args.len() => { a.listen = args[i + 1].clone(); i += 2; }
             "--game-listen" if i + 1 < args.len() => { a.game_listen = Some(args[i + 1].clone()); i += 2; }
-            "--target" if i + 1 < args.len() => { a.target = args[i + 1].clone(); i += 2; }
+            "--target" if i + 1 < args.len() => { a.target = Some(args[i + 1].clone()); i += 2; }
             "--motd" if i + 1 < args.len() => { a.motd = args[i + 1].clone(); i += 2; }
             "--lan-ip" if i + 1 < args.len() => { a.lan_ip = Some(args[i + 1].clone()); i += 2; }
             "--no-broadcast" => { a.no_broadcast = true; i += 1; }
             "--log-level" if i + 1 < args.len() => { a.log_level = args[i + 1].clone(); i += 2; }
             "--viaproxy-port" if i + 1 < args.len() => { a.viaproxy_port = args[i + 1].parse().unwrap_or(25568); i += 2; }
-            arg if !arg.starts_with("--") => { a.target = arg.to_string(); i += 1; }
+            arg if !arg.starts_with("--") => { a.target = Some(arg.to_string()); i += 1; }
             _ => i += 1,
         }
     }
@@ -76,6 +75,13 @@ fn parse_args() -> Args {
 
 fn main() {
     let a = parse_args();
+    let target = match a.target.as_deref() {
+        Some(target) if !target.trim().is_empty() => target,
+        _ => {
+            eprintln!("[NekoProxy] 必须显式指定后端地址：--target <host:port>。为避免默认回连自身，不再设置隐式后端。");
+            return;
+        }
+    };
 
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let base_dir = std::env::current_exe()
@@ -105,7 +111,7 @@ fn main() {
     println!();
 
     let (l_host, l_port) = util::split_host_port(&a.listen, 25565);
-    let (t_host, t_port) = util::split_host_port(&a.target, 25565);
+    let (t_host, t_port) = util::split_host_port(target, 25565);
 
     logger.info(&format!(
         "{} 时间={} Rust={} 日志级别={}",
