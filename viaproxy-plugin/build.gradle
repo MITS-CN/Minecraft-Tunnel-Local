@@ -26,6 +26,14 @@ dependencies {
     implementation('org.bouncycastle:bcprov-jdk18on:1.81')
     // Native Windows named-pipe transport for the local IPC control channel.
     implementation('net.java.dev.jna:jna-platform:5.18.1')
+    testImplementation('org.junit.jupiter:junit-jupiter:5.11.4')
+    testRuntimeOnly('org.junit.platform:junit-platform-launcher:1.11.4')
+    testRuntimeOnly('com.viaversion:viaversion-common:5.13.0')
+    testRuntimeOnly('net.raphimc.netminecraft:all:3.1.8')
+}
+
+tasks.test {
+    useJUnitPlatform()
 }
 
 tasks.withType(JavaCompile).configureEach {
