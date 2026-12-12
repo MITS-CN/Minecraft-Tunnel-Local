@@ -21,7 +21,6 @@ import java.nio.channels.SocketChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.Set;
 import java.nio.file.attribute.PosixFilePermission;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.CountDownLatch;
@@ -272,7 +271,7 @@ final class NekoGateIpcServer implements AutoCloseable {
         WinNT.HANDLE pipe = activePipe;
         if (pipe != null) {
             activePipe = null;
-            Kernel32.INSTANCE.CloseHandle(pipe);
+            closeWindowsPipe(pipe);
         }
         ServerSocketChannel server = unixServer;
         if (server != null) try { server.close(); } catch (IOException ignored) { }
