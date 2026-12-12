@@ -74,7 +74,7 @@ pub fn start_viaproxy(
             return Err(std::io::Error::new(
                 std::io::ErrorKind::BrokenPipe,
                 "ViaProxy stdout pipe was not captured",
-            ));
+            ).into());
         }
     };
     let stdout_logger = logger.clone();
@@ -102,7 +102,7 @@ pub fn start_viaproxy(
             return Err(std::io::Error::new(
                 std::io::ErrorKind::BrokenPipe,
                 "ViaProxy stderr pipe was not captured",
-            ));
+            ).into());
         }
     };
     let stderr_logger = logger.clone();
