@@ -1,4 +1,5 @@
 ﻿use std::collections::HashMap;
+use std::io::BufReader;
 use std::net::{Shutdown, TcpStream};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -244,7 +245,7 @@ pub fn handle_client(
     let up_bytes = Arc::new(AtomicU64::new(0));
     let up_bytes_c = up_bytes.clone();
 
-    let mut c_reader = match client.try_clone() {
+    let c_reader = match client.try_clone() {
         Ok(s) => s,
         Err(_) => {
             ACTIVE_CONNECTIONS.fetch_sub(1, Ordering::Relaxed);
@@ -258,11 +259,13 @@ pub fn handle_client(
             return;
         }
     };
+    let mut c_reader = BufReader::with_capacity(16 * 1024, c_reader);
     let players_up = players.clone();
     let lg_up = logger.clone();
     let cid_up = conn_id.clone();
     let up_handle = std::thread::spawn(move || {
         let mut packet_count = 0u64;
+        let mut frame_buffer = Vec::with_capacity(16 * 1024);
         loop {
             let pkt = match read_packet(&mut c_reader) {
                 Ok(p) if !p.is_empty() => p,
@@ -298,7 +301,7 @@ pub fn handle_client(
                 }
             }
 
-            if write_packet(&mut b_writer, &pkt).is_err() {
+            if write_packet_reuse(&mut b_writer, &pkt, &mut frame_buffer).is_err() {
                 break;
             }
         }
@@ -306,7 +309,8 @@ pub fn handle_client(
     });
 
     // ---- 下行 ----
-    let mut b_reader = backend;
+    let mut b_reader = BufReader::with_capacity(16 * 1024, backend);
+    let mut down_frame_buffer = Vec::with_capacity(16 * 1024);
     let mut down_bytes: u64 = 0;
     let mut down_packets = 0u64;
     loop {
@@ -363,7 +367,7 @@ pub fn handle_client(
         }
 
         if let Ok(mut w) = client_writer.lock() {
-            if write_packet(&mut *w, &pkt).is_err() {
+            if write_packet_reuse(&mut *w, &pkt, &mut down_frame_buffer).is_err() {
                 break;
             }
         } else {
