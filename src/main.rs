@@ -262,8 +262,9 @@ fn main() {
 
     let viaproxy_host = "127.0.0.1".to_string();
     let viaproxy_addr = format!("{}:{}", viaproxy_host, a.viaproxy_port);
+    let viaproxy_jar_string = viaproxy_jar.to_string_lossy().into_owned();
     let viaproxy_child = match viaproxy::start_viaproxy(
-        viaproxy_jar.to_str().expect("ViaProxy.jar 路径不是有效的 UTF-8"),
+        &viaproxy_jar_string,
         &viaproxy_addr,
         &t_host,
         t_port,
@@ -279,10 +280,14 @@ fn main() {
     let running = Arc::new(AtomicBool::new(true));
     let running_ctrlc = running.clone();
     let logger_ctrlc = logger.clone();
-    ctrlc::set_handler(move || {
+    if let Err(error) = ctrlc::set_handler(move || {
         logger_ctrlc.info(&util::pick_text(&logger_ctrlc.texts().stop_msgs));
         running_ctrlc.store(false, Ordering::SeqCst);
-    }).expect("设置 Ctrl+C 处理器失败");
+    }) {
+        logger.error(&format!("设置 Ctrl+C 处理器失败: {}", error));
+        viaproxy::stop_viaproxy(viaproxy_child, logger.clone());
+        return;
+    }
 
     // ---------- 控制台 & 其他服务 ----------
     let players: Players = Arc::new(Mutex::new(HashMap::new()));
@@ -299,10 +304,15 @@ fn main() {
         Ok(l) => l,
         Err(e) => {
             logger.error(&format!("绑定代理入口 {}:{} 失败: {}", l_host, l_port, e));
+            viaproxy::stop_viaproxy(viaproxy_child, logger.clone());
             return;
         }
     };
-    listener.set_nonblocking(true).unwrap();
+    if let Err(error) = listener.set_nonblocking(true) {
+        logger.error(&format!("无法设置代理入口为非阻塞模式: {}", error));
+        viaproxy::stop_viaproxy(viaproxy_child, logger.clone());
+        return;
+    }
     let mut listeners = vec![listener];
 
     // The second entry point is opt-in. Without --game-listen, NekoProxy keeps
@@ -312,10 +322,15 @@ fn main() {
             Ok(l) => l,
             Err(e) => {
                 logger.error(&format!("绑定可选游戏入口 {} 失败: {}", game_listen, e));
+                viaproxy::stop_viaproxy(viaproxy_child, logger.clone());
                 return;
             }
         };
-        game_listener.set_nonblocking(true).unwrap();
+        if let Err(error) = game_listener.set_nonblocking(true) {
+            logger.error(&format!("无法设置可选游戏入口为非阻塞模式: {}", error));
+            viaproxy::stop_viaproxy(viaproxy_child, logger.clone());
+            return;
+        }
         logger.info(&format!("Login-Hall 双入口已启用：大厅 {}:{}；正式游戏 {}", l_host, l_port, game_listen));
         listeners.push(game_listener);
     } else {
