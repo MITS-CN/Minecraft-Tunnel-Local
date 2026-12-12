@@ -46,35 +46,40 @@ Rust 代理负责接入客户端、跟踪连接状态和统计流量；ViaProxy 
 
 - **Rust 工具链**：安装稳定版 Rust（包含 Cargo）。
 - **Java**：基础 NekoProxy / NekoGate 功能需要 JDK 17 或更高版本。只有选择安装独立的 Login-Hall 大厅插件时，才需要 Java 25 或更高版本。
-- **ViaProxy**：首次启动会自动检查并下载 ViaProxy 官方最新成功构建（包含对应版本的 ViaVersion）；若无法联网，可手动将 `ViaProxy.jar` 放在项目根目录。
+- **ViaProxy**：必须自行准备 ViaProxy 3.5.0 JAR，命名为 `ViaProxy.jar` 并放在项目根目录。当前启动流程不会自动下载或更新 ViaProxy。
 - **Gradle 构建环境**：首次启动时，项目会调用 `scripts/build-viaproxy-plugin.ps1`（Windows）或 `scripts/build-viaproxy-plugin.sh`（Linux / macOS）自动构建 NekoGate 插件；构建脚本会自动下载 Gradle，无需预装。
 - **ViaProxy-CommandAPI**：NekoGate 运行时依赖独立的 `ViaProxy-CommandAPI` 插件。必须先构建并将 `ViaProxy-CommandAPI-0.1.0-SNAPSHOT.jar` 安装到 ViaProxy 的 `plugins/` 目录，再安装 NekoGate 插件。
-- **Python 3.7+（Linux / macOS）**：用于启动前执行 ViaProxy 官方更新检查；Windows 使用系统 PowerShell。
 
 ## 快速开始
 
 ### 1. 获取项目
 
 ```powershell
-git clone https://github.com/MITS-CN/SerVer-MInecraft-NEXT.git
-cd SerVer-MInecraft-NEXT
+git clone https://github.com/MITS-CN/Minecraft-Tunnel-Local.git
+cd Minecraft-Tunnel-Local
 ```
 
-### 2. ViaProxy 自动更新
+### 2. 准备 ViaProxy 与共享命令 API
 
-首次启动会自动下载官方最新成功构建。若服务器无法联网，可手动将 `ViaProxy.jar` 或 `ViaProxy-3.4.14.jar` 放在项目根目录。
+将 ViaProxy 3.5.0 JAR 放在项目根目录并命名为 `ViaProxy.jar`。NekoGate 还依赖独立的 ViaProxy-CommandAPI；在项目同级目录克隆并构建其 `main` 分支：
 
-### 3. 安装共享命令 API
+```sh
+git clone https://github.com/XD1137/ViaProxy-CommandAPI.git ../ViaProxy-CommandAPI
+gradle -p ../ViaProxy-CommandAPI clean build
+mkdir -p plugins
+cp ../ViaProxy-CommandAPI/build/libs/ViaProxy-CommandAPI-0.1.0-SNAPSHOT.jar plugins/
+```
 
-NekoGate 现在依赖独立的 ViaProxy-CommandAPI。首次启动前，在项目同级目录构建并安装：
+Windows PowerShell：
 
 ```powershell
 git clone https://github.com/XD1137/ViaProxy-CommandAPI.git ..\\ViaProxy-CommandAPI
-git -C ..\\ViaProxy-CommandAPI checkout feature/command-api-core
+gradle -p ..\\ViaProxy-CommandAPI clean build
+New-Item -ItemType Directory -Force .\\plugins | Out-Null
 Copy-Item ..\\ViaProxy-CommandAPI\\build\\libs\\ViaProxy-CommandAPI-0.1.0-SNAPSHOT.jar .\\plugins\\
 ```
 
-确保 `plugins/ViaProxy-CommandAPI-0.1.0-SNAPSHOT.jar` 与 NekoGate 插件同时存在。ViaProxy 会按插件依赖顺序先加载共享 API，再加载 NekoGate。
+### 3. 构建 NekoGate 插件
 
 ### 4. 启动
 
@@ -82,7 +87,7 @@ Copy-Item ..\\ViaProxy-CommandAPI\\build\\libs\\ViaProxy-CommandAPI-0.1.0-SNAPSH
 cargo run --release
 ```
 
-首次启动时，程序会先检查 ViaProxy 官方最新成功构建；如有更新，会下载并校验构建产物，备份旧 JAR 后替换。之后自动构建 NekoGate 插件、将插件复制到 `plugins/`，再启动 ViaProxy。**首次运行前还需要单独安装 ViaProxy-CommandAPI 插件**；它是 NekoGate 的必需依赖，不会被打包进 NekoGate JAR。更新检查默认每 24 小时执行一次，网络不可用时会继续使用本地旧版本。\n\n如需临时禁用 ViaProxy 自动更新，可设置环境变量 `NEKOGATE_DISABLE_VIAPROXY_AUTO_UPDATE=1`。
+启动时会构建 NekoGate 插件并复制到 `plugins/`，随后使用本地 `ViaProxy.jar` 启动。ViaProxy-CommandAPI 是必需运行时依赖，必须先完成构建并放入 `plugins/`；NekoGate 不会自动下载或更新 ViaProxy。
 
 如果希望直接运行编译后的程序：
 
@@ -104,8 +109,8 @@ cargo build --release
 | --- | --- | --- |
 | `--listen` | `0.0.0.0:25565` | NekoProxy 对 Minecraft 客户端开放的主监听地址 |
 | `--game-listen` | 未启用 | 可选的第二个游戏入口；启用 Login-Hall 时可设为 `0.0.0.0:25566` |
-| `--target` | `shiguangxu.minecraft.momeow.top:20226` | 后端 Minecraft 服务器地址 |
-| `--motd` | 内置时光墟 MOTD | 局域网发现广播使用的 MOTD |
+| `--target` | `127.0.0.1:25565` | 后端 Minecraft 服务器地址 |
+| `--motd` | 通用 NekoProxy MOTD | 局域网发现广播使用的 MOTD |
 | `--lan-ip` | 未指定 | 指定用于 UDP 局域网发现的本机 IP |
 | `--no-broadcast` | 关闭 | 禁用 UDP 局域网发现广播 |
 | `--log-level` | `INFO` | 日志等级 |
