@@ -625,9 +625,14 @@ public final class ViaProxyChatPlugin extends ViaProxyPlugin {
                 return false;
             }
 
-            if (targetPacketType != null && !"SYSTEM_CHAT".equals(targetPacketType.getName())) {
+            // ViaBackwards maps modern SYSTEM_CHAT to legacy CHAT on pre-1.19 clients.
+            // Both are valid results for a system-message injection; other packet types
+            // indicate a broken transformation and must never be sent.
+            if (targetPacketType != null
+                    && !"SYSTEM_CHAT".equals(targetPacketType.getName())
+                    && !"CHAT".equals(targetPacketType.getName())) {
                 IllegalStateException mismatch = new IllegalStateException(
-                        "Expected SYSTEM_CHAT after ViaVersion transformation but produced "
+                        "Expected SYSTEM_CHAT or legacy CHAT after ViaVersion transformation but produced "
                                 + targetPacketType.getName() + " (id=" + targetPacketId + ")");
                 if (diagnostics != null) diagnostics.error("packet_injection.chat_target_mismatch", Map.of(
                         "player", String.valueOf(connection.getGameProfile() == null ? null : connection.getGameProfile().name()),
