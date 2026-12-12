@@ -1,5 +1,6 @@
-use std::io::{self, BufRead, BufReader, Write};
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
+#[cfg(windows)]
 use std::path::Path;
 use interprocess::{local_socket::{prelude::*, ConnectOptions, GenericFilePath}, ConnectWaitMode};
 use std::time::Duration;
