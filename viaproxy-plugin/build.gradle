@@ -11,6 +11,11 @@ repositories {
 def commandApiJar = providers.gradleProperty('commandApiJar')
         .getOrElse('../../ViaProxy-CommandAPI/build/libs/ViaProxy-CommandAPI-0.1.0-SNAPSHOT.jar')
 
+def commandApiFile = file(commandApiJar)
+if (!commandApiFile.isFile()) {
+    throw new GradleException("Missing ViaProxy-CommandAPI compile-time JAR: ${commandApiFile.absolutePath}. Clone XD1137/ViaProxy-CommandAPI (main), run 'gradle -p ../ViaProxy-CommandAPI clean build', then install its JAR in ./plugins.")
+}
+
 dependencies {
     // ViaProxy supplies the runtime API; it must not be bundled into the plugin.
     compileOnly('net.raphimc:ViaProxy:3.5.0') { transitive = false }
