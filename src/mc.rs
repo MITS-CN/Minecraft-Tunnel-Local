@@ -81,13 +81,35 @@ pub fn read_packet_opt<R: Read>(s: &mut R) -> Result<Option<Vec<u8>>, std::io::E
 }
 
 pub fn write_packet<W: Write>(s: &mut W, data: &[u8]) -> std::io::Result<()> {
-    // Write the complete frame in one operation instead of splitting its
-    // length prefix and payload across separate writes.
-    let len = write_varint(data.len() as i32);
-    let mut frame = Vec::with_capacity(len.len() + data.len());
-    frame.extend_from_slice(&len);
+    let mut frame = Vec::with_capacity(5 + data.len());
+    write_packet_reuse(s, data, &mut frame)
+}
+
+/// Write a complete Minecraft frame while reusing the caller's allocation.
+/// The hot forwarding loops keep one buffer per direction, avoiding a fresh
+/// frame allocation for every small packet.
+pub fn write_packet_reuse<W: Write>(
+    s: &mut W,
+    data: &[u8],
+    frame: &mut Vec<u8>,
+) -> std::io::Result<()> {
+    frame.clear();
+
+    let mut value = data.len() as u32;
+    loop {
+        let mut byte = (value & 0x7F) as u8;
+        value >>= 7;
+        if value != 0 {
+            byte |= 0x80;
+        }
+        frame.push(byte);
+        if value == 0 {
+            break;
+        }
+    }
+
     frame.extend_from_slice(data);
-    s.write_all(&frame)
+    s.write_all(frame)
 }
 
 pub fn unwrap_payload(pkt: &[u8], threshold: i32) -> Option<Vec<u8>> {
@@ -187,6 +209,21 @@ mod handshake_tests {
         let mut output = Vec::new();
         write_packet(&mut output, &[0x01, 0x02, 0x03]).expect("write packet");
         assert_eq!(output, vec![0x03, 0x01, 0x02, 0x03]);
+    }
+
+    #[test]
+    fn write_packet_reuses_frame_allocation() {
+        let mut output = Vec::new();
+        let mut frame = Vec::with_capacity(256);
+
+        write_packet_reuse(&mut output, &[0x01, 0x02], &mut frame).expect("first packet");
+        assert_eq!(output, vec![0x02, 0x01, 0x02]);
+        let capacity = frame.capacity();
+
+        output.clear();
+        write_packet_reuse(&mut output, &[0x03], &mut frame).expect("second packet");
+        assert_eq!(output, vec![0x01, 0x03]);
+        assert_eq!(frame.capacity(), capacity);
     }
 
     #[test]
