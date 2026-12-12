@@ -1,7 +1,15 @@
 package cn.mits.nekogate;
 
 import com.viaversion.viaversion.libs.gson.JsonObject;
+import com.sun.jna.Native;
+import com.sun.jna.Pointer;
+import com.sun.jna.WString;
+import com.sun.jna.ptr.PointerByReference;
+import com.sun.jna.win32.StdCallLibrary;
+import com.sun.jna.win32.W32APIOptions;
+import com.sun.jna.platform.win32.Advapi32Util;
 import com.sun.jna.platform.win32.Kernel32;
+import com.sun.jna.platform.win32.Kernel32Util;
 import com.sun.jna.platform.win32.WinBase;
 import com.sun.jna.platform.win32.WinNT;
 import com.sun.jna.platform.win32.WinError;
@@ -43,6 +51,16 @@ import java.util.function.Function;
 final class NekoGateIpcServer implements AutoCloseable {
     static final String WINDOWS_PIPE = "\\\\.\\pipe\\nekogate-control";
     static final Path UNIX_SOCKET = Path.of("plugins", "NekoGate", "nekogate-control.sock").toAbsolutePath().normalize();
+
+    private interface SddlApi extends StdCallLibrary {
+        SddlApi INSTANCE = Native.load("Advapi32", SddlApi.class, W32APIOptions.UNICODE_OPTIONS);
+
+        boolean ConvertStringSecurityDescriptorToSecurityDescriptor(
+                WString stringSecurityDescriptor,
+                int stringSDRevision,
+                PointerByReference securityDescriptor,
+                IntByReference securityDescriptorSize);
+    }
 
     private static final int MAX_REQUEST_BYTES = 65_536;
     private static final int MAX_PIPE_INSTANCES = 16;
@@ -149,11 +167,14 @@ final class NekoGateIpcServer implements AutoCloseable {
 
     private void runWindows() {
         while (running.get()) {
-            WinNT.HANDLE pipe = Kernel32.INSTANCE.CreateNamedPipe(
-                    WINDOWS_PIPE,
-                    WinBase.PIPE_ACCESS_DUPLEX,
-                    WinBase.PIPE_TYPE_BYTE | WinBase.PIPE_READMODE_BYTE | WinBase.PIPE_WAIT | WinBase.PIPE_REJECT_REMOTE_CLIENTS,
-                    MAX_PIPE_INSTANCES, MAX_REQUEST_BYTES, MAX_REQUEST_BYTES, 0, null);
+            WinNT.HANDLE pipe;
+            try {
+                pipe = createSecurePipe();
+            } catch (RuntimeException securityError) {
+                if (running.get()) System.err.println("[NekoGate] Cannot create a user-restricted IPC pipe: " + securityError);
+                sleepQuietly(500);
+                continue;
+            }
             if (pipe == null || WinBase.INVALID_HANDLE_VALUE.equals(pipe)) {
                 if (running.get()) System.err.println("[NekoGate] CreateNamedPipe failed: " + Kernel32.INSTANCE.GetLastError());
                 sleepQuietly(500);
@@ -186,6 +207,42 @@ final class NekoGateIpcServer implements AutoCloseable {
                 activePipe = null;
                 if (running.get()) System.err.println("[NekoGate] IPC named-pipe accept failed: " + error);
             }
+        }
+    }
+
+    /**
+     * Creates a protected DACL that grants full pipe access only to the SID
+     * running this NekoGate process. PIPE_REJECT_REMOTE_CLIENTS remains an
+     * additional remote-client barrier; the DACL protects against other local
+     * Windows accounts.
+     */
+    private static WinNT.HANDLE createSecurePipe() {
+        String currentUserSid = Advapi32Util.getTokenAccount(Kernel32.INSTANCE.GetCurrentProcess()).sidString;
+        String sddl = "D:P(A;;GA;;;" + currentUserSid + ")";
+        PointerByReference descriptor = new PointerByReference();
+        boolean converted = SddlApi.INSTANCE.ConvertStringSecurityDescriptorToSecurityDescriptor(
+                new WString(sddl), 1, descriptor, new IntByReference());
+        if (!converted || descriptor.getValue() == null) {
+            throw new IllegalStateException("ConvertStringSecurityDescriptorToSecurityDescriptor failed: "
+                    + Kernel32.INSTANCE.GetLastError());
+        }
+
+        try {
+            WinBase.SECURITY_ATTRIBUTES attributes = new WinBase.SECURITY_ATTRIBUTES();
+            attributes.dwLength = attributes.size();
+            attributes.lpSecurityDescriptor = descriptor.getValue();
+            attributes.bInheritHandle = false;
+            attributes.write();
+
+            return Kernel32.INSTANCE.CreateNamedPipe(
+                    WINDOWS_PIPE,
+                    WinBase.PIPE_ACCESS_DUPLEX,
+                    WinBase.PIPE_TYPE_BYTE | WinBase.PIPE_READMODE_BYTE | WinBase.PIPE_WAIT
+                            | WinBase.PIPE_REJECT_REMOTE_CLIENTS,
+                    MAX_PIPE_INSTANCES, MAX_REQUEST_BYTES, MAX_REQUEST_BYTES, 0, attributes);
+        } finally {
+            Pointer allocatedDescriptor = descriptor.getValue();
+            if (allocatedDescriptor != null) Kernel32Util.freeLocalMemory(allocatedDescriptor);
         }
     }
 
