@@ -23,6 +23,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Set;
 import java.nio.file.attribute.PosixFilePermission;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Function;
 
@@ -37,6 +39,7 @@ final class NekoGateIpcServer implements AutoCloseable {
 
     private static final int MAX_REQUEST_BYTES = 65_536;
     private final AtomicBoolean running = new AtomicBoolean();
+    private final CountDownLatch ready = new CountDownLatch(1);
     private final Function<String, String> handler;
     private volatile Thread thread;
     private volatile WinNT.HANDLE activePipe;
@@ -51,11 +54,25 @@ final class NekoGateIpcServer implements AutoCloseable {
         thread = new Thread(this::run, "nekogate-ipc");
         thread.setDaemon(true);
         thread.start();
+        try {
+            if (!ready.await(5, TimeUnit.SECONDS) || !thread.isAlive()) {
+                running.set(false);
+                throw new IllegalStateException("NekoGate IPC endpoint did not become ready");
+            }
+        } catch (InterruptedException error) {
+            Thread.currentThread().interrupt();
+            running.set(false);
+            throw new IllegalStateException("Interrupted while starting NekoGate IPC", error);
+        }
     }
 
     private void run() {
-        if (isWindows()) runWindows();
-        else runUnix();
+        try {
+            if (isWindows()) runWindows();
+            else runUnix();
+        } finally {
+            ready.countDown();
+        }
     }
 
     private void runUnix() {
@@ -65,6 +82,7 @@ final class NekoGateIpcServer implements AutoCloseable {
             try (ServerSocketChannel server = ServerSocketChannel.open(StandardProtocolFamily.UNIX)) {
                 server.bind(UnixDomainSocketAddress.of(UNIX_SOCKET));
                 unixServer = server;
+                ready.countDown();
                 try { Files.setPosixFilePermissions(UNIX_SOCKET, Set.of(
                         PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE)); }
                 catch (UnsupportedOperationException ignored) { }
@@ -105,6 +123,7 @@ final class NekoGateIpcServer implements AutoCloseable {
                 continue;
             }
             activePipe = pipe;
+            ready.countDown();
             try {
                 boolean connected = Kernel32.INSTANCE.ConnectNamedPipe(pipe, null)
                         || Kernel32.INSTANCE.GetLastError() == WinError.ERROR_PIPE_CONNECTED;
