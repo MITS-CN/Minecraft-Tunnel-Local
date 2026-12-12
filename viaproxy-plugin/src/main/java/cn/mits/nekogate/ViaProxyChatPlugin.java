@@ -278,7 +278,7 @@ public final class ViaProxyChatPlugin extends ViaProxyPlugin {
             try {
                 connection.kickClient(reason);
                 kicked++;
-            } catch (Throwable e) {
+            } catch (RuntimeException e) {
                 System.err.println("[NekoGate] Could not kick " + target + ": " + e);
             }
         }
@@ -425,7 +425,7 @@ public final class ViaProxyChatPlugin extends ViaProxyPlugin {
                 boolean sentSubtitle = injection.transformer().scheduleSend(user, injection.subtitleText(),
                         packet -> packet.write(Types.TRUSTED_TAG, subtitleComponent));
                 return sentTimes && sentTitle && sentSubtitle;
-            } catch (Throwable error) {
+            } catch (RuntimeException error) {
                 NekoGateDiagnosticLogger diagnostics = this.diagnosticLogger;
                 if (diagnostics != null) diagnostics.error("packet_injection.title_failed", Map.of(
                         "player", target,
@@ -445,7 +445,7 @@ public final class ViaProxyChatPlugin extends ViaProxyPlugin {
             ProxyConnection connection = connection(channel);
             if (connection == null || !isPlayer(connection, target)) continue;
             try { connection.kickClient(reason == null ? "Kicked by an extension" : reason); return true; }
-            catch (Throwable error) {
+            catch (RuntimeException error) {
                 System.err.println("[NekoGate] Extension kick failed: " + error);
                 return false;
             }
@@ -504,7 +504,7 @@ public final class ViaProxyChatPlugin extends ViaProxyPlugin {
         try {
             ProxyConnection connection = ProxyConnection.fromChannel(channel);
             return connection == null || connection.isClosed() ? null : connection;
-        } catch (Throwable ignored) {
+        } catch (RuntimeException ignored) {
             return null;
         }
     }
@@ -602,7 +602,7 @@ public final class ViaProxyChatPlugin extends ViaProxyPlugin {
 
             transformed.scheduleSendRaw();
             return true;
-        } catch (Throwable error) {
+        } catch (RuntimeException error) {
             NekoGateDiagnosticLogger diagnostics = this.diagnosticLogger;
             if (diagnostics != null) diagnostics.error("packet_injection.chat_failed", Map.of(
                     "player", String.valueOf(connection.getGameProfile() == null ? null : connection.getGameProfile().name()),
