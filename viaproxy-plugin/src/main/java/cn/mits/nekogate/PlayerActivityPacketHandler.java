@@ -89,7 +89,7 @@ final class PlayerActivityPacketHandler extends PacketHandler {
 
     private NekoGateAPI.Player apiPlayer() {
         var profile = this.proxyConnection.getGameProfile();
-        return profile == null ? null : new NekoGateAPI.Player(profile.getId(), profile.getName());
+        return profile == null ? null : new NekoGateAPI.Player(profile.id(), profile.name());
     }
 
     private void publish(Object event) {
@@ -1112,12 +1112,12 @@ final class PlayerActivityPacketHandler extends PacketHandler {
 
     private String playerName() {
         var profile = this.proxyConnection.getGameProfile();
-        return profile == null ? null : profile.getName();
+        return profile == null ? null : profile.name();
     }
 
     private String playerUuid() {
         var profile = this.proxyConnection.getGameProfile();
-        return profile == null || profile.getId() == null ? null : profile.getId().toString();
+        return profile == null || profile.id() == null ? null : profile.id().toString();
     }
 
     private static String readString(Packet packet, String preferredField) {

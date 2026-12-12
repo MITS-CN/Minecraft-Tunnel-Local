@@ -13,7 +13,7 @@ def commandApiJar = providers.gradleProperty('commandApiJar')
 
 dependencies {
     // ViaProxy supplies the runtime API; it must not be bundled into the plugin.
-    compileOnly('net.raphimc:ViaProxy:3.4.14') { transitive = false }
+    compileOnly('net.raphimc:ViaProxy:3.5.0') { transitive = false }
     // Loaded by ViaProxy as a declared plugin dependency; do not shade it into NekoGate.
     compileOnly files(commandApiJar)
     // Bundle SQLite JDBC and Bouncy Castle for the standalone NekoGate plugin.

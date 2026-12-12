@@ -148,7 +148,7 @@ final class NekoGateConnectionDiagnosticHandler extends PacketHandler {
 
     private String playerName() {
         var profile = this.proxyConnection.getGameProfile();
-        return profile == null ? null : profile.getName();
+        return profile == null ? null : profile.name();
     }
 
     private synchronized String recentPacketSnapshot() {
