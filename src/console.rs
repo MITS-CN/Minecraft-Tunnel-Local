@@ -3,7 +3,6 @@ use std::net::TcpListener;
 use interprocess::local_socket::{prelude::*, ConnectOptions, GenericFilePath, GenericNamespaced};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
 
 use crate::logger::Logger;
 use crate::proxy::Players;
@@ -38,6 +37,7 @@ fn send_control(request: serde_json::Value) -> Result<serde_json::Value, String>
 fn execute(action: &str, fields: serde_json::Value, logger: &Logger) -> String {
     let mut request = serde_json::Map::new();
     request.insert("action".to_string(), serde_json::Value::String(action.to_string()));
+    request.insert("protocolVersion".to_string(), serde_json::Value::from(1));
     if let Some(values) = fields.as_object() {
         request.extend(values.clone());
     }
