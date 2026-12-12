@@ -221,19 +221,13 @@ pub fn handle_client(
     ));
 
     let forwarded_handshake = if handshake.as_ref().is_some_and(|h| h.next_state == 3) {
-        let (_, a) = read_varint_slice(&hs_pkt);
-        let (_, b) = read_varint_slice(&hs_pkt[a..]);
-        let (host_len, c) = read_varint_slice(&hs_pkt[a + b..]);
-        if a == 0 || b == 0 || c == 0 || host_len < 0 {
-            logger.warn(&format!("[{}] 转服握手格式异常，拒绝转发", conn_id));
-
-            return;
-        }
-        let state_offset = a + b + c + host_len as usize + 2;
         let mut packet = hs_pkt.clone();
-        if state_offset >= packet.len() || packet[state_offset] != 3 {
+        let Some(state_offset) = transfer_intention_offset(&packet) else {
+            logger.warn(&format!("[{}] 转服握手格式异常，拒绝转发", conn_id));
+            return;
+        };
+        if packet[state_offset] != 3 {
             logger.warn(&format!("[{}] 转服握手意图编码异常，拒绝转发", conn_id));
-
             return;
         }
         packet[state_offset] = 2;
@@ -428,6 +422,37 @@ pub fn handle_client(
     ));
 }
 
+/// Finds the handshake intention byte after validating each VarInt and
+/// length boundary. The packet body starts with packet ID, protocol, host,
+/// port (two bytes), then intention.
+fn transfer_intention_offset(packet: &[u8]) -> Option<usize> {
+    let (packet_id, packet_id_len) = read_varint_slice(packet);
+    if packet_id != 0 || packet_id_len == 0 {
+        return None;
+    }
+
+    let protocol_offset = packet_id_len;
+    let (_, protocol_len) = read_varint_slice(packet.get(protocol_offset..)?);
+    if protocol_len == 0 {
+        return None;
+    }
+
+    let host_length_offset = protocol_offset.checked_add(protocol_len)?;
+    let (host_length, host_length_varint_bytes) =
+        read_varint_slice(packet.get(host_length_offset..)?);
+    if host_length <= 0 || host_length > 32_767 || host_length_varint_bytes == 0 {
+        return None;
+    }
+
+    let host_start = host_length_offset.checked_add(host_length_varint_bytes)?;
+    let host_end = host_start.checked_add(host_length as usize)?;
+    let intention_offset = host_end.checked_add(2)?;
+    if intention_offset >= packet.len() {
+        return None;
+    }
+    Some(intention_offset)
+}
+
 fn connect_with_retry(
     host: &str,
     port: u16,
@@ -464,4 +489,28 @@ fn connect_with_retry(
     Err(last_err.unwrap_or_else(|| {
         std::io::Error::new(std::io::ErrorKind::Other, "未知连接错误")
     }))
+}
+
+#[cfg(test)]
+mod transfer_handshake_tests {
+    use super::*;
+
+    #[test]
+    fn locates_transfer_intention_after_varint_encoded_host() {
+        let host = b"localhost";
+        let mut packet = vec![0x00];
+        packet.extend(write_varint(774));
+        packet.extend(write_varint(host.len() as i32));
+        packet.extend_from_slice(host);
+        packet.extend_from_slice(&[0x63, 0xdd, 0x03]);
+
+        assert_eq!(transfer_intention_offset(&packet), Some(packet.len() - 1));
+    }
+
+    #[test]
+    fn rejects_truncated_or_non_handshake_payloads() {
+        assert_eq!(transfer_intention_offset(&[]), None);
+        assert_eq!(transfer_intention_offset(&[0x01, 0x00, 0x00, 0x00]), None);
+        assert_eq!(transfer_intention_offset(&[0x00, 0xFD, 0x05, 0x08, b'a']), None);
+    }
 }
