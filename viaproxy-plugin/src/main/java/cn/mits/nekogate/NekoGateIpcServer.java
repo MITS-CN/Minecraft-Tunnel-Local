@@ -7,6 +7,7 @@ import com.sun.jna.WString;
 import com.sun.jna.ptr.PointerByReference;
 import com.sun.jna.win32.StdCallLibrary;
 import com.sun.jna.win32.W32APIOptions;
+import com.sun.jna.platform.win32.Advapi32;
 import com.sun.jna.platform.win32.Advapi32Util;
 import com.sun.jna.platform.win32.Kernel32;
 import com.sun.jna.platform.win32.Kernel32Util;
@@ -217,8 +218,28 @@ final class NekoGateIpcServer implements AutoCloseable {
      * additional remote-client barrier; the DACL protects against other local
      * Windows accounts.
      */
+    static String currentProcessUserSid() {
+        WinNT.HANDLEByReference tokenReference = new WinNT.HANDLEByReference();
+        if (!Advapi32.INSTANCE.OpenProcessToken(
+                Kernel32.INSTANCE.GetCurrentProcess(), WinNT.TOKEN_QUERY, tokenReference)) {
+            throw new IllegalStateException("OpenProcessToken failed: " + Kernel32.INSTANCE.GetLastError());
+        }
+
+        WinNT.HANDLE token = tokenReference.getValue();
+        if (token == null || WinBase.INVALID_HANDLE_VALUE.equals(token)) {
+            throw new IllegalStateException("OpenProcessToken returned an invalid access-token handle");
+        }
+        try {
+            return Advapi32Util.getTokenAccount(token).sidString;
+        } finally {
+            if (!Kernel32.INSTANCE.CloseHandle(token)) {
+                System.err.println("[NekoGate] Failed to close process access token: " + Kernel32.INSTANCE.GetLastError());
+            }
+        }
+    }
+
     private static WinNT.HANDLE createSecurePipe() {
-        String currentUserSid = Advapi32Util.getTokenAccount(Kernel32.INSTANCE.GetCurrentProcess()).sidString;
+        String currentUserSid = currentProcessUserSid();
         String sddl = "D:P(A;;GA;;;" + currentUserSid + ")";
         PointerByReference descriptor = new PointerByReference();
         boolean converted = SddlApi.INSTANCE.ConvertStringSecurityDescriptorToSecurityDescriptor(
