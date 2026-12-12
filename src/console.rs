@@ -1,5 +1,6 @@
 use std::io::{BufRead, BufReader, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::TcpListener;
+use interprocess::local_socket::{prelude::*, ConnectOptions, GenericFilePath, GenericNamespaced};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
@@ -7,25 +8,31 @@ use std::time::Duration;
 use crate::logger::Logger;
 use crate::proxy::Players;
 
-const CONTROL_ADDR: &str = "127.0.0.1:25626";
+#[cfg(windows)]
+const CONTROL_PIPE: &str = "nekogate-control";
 
 fn send_control(request: serde_json::Value) -> Result<serde_json::Value, String> {
-    let addr = CONTROL_ADDR.parse().map_err(|e| format!("invalid control address: {e}"))?;
-    let mut stream = TcpStream::connect_timeout(&addr, Duration::from_secs(3))
-        .map_err(|e| format!("cannot connect to ViaProxy control channel {CONTROL_ADDR}: {e}"))?;
-    stream.set_read_timeout(Some(Duration::from_secs(5))).ok();
-    stream.set_write_timeout(Some(Duration::from_secs(5))).ok();
-    serde_json::to_writer(&mut stream, &request).map_err(|e| format!("encode request failed: {e}"))?;
+    #[cfg(windows)]
+    let name = CONTROL_PIPE.to_ns_name::<GenericNamespaced>()
+        .map_err(|e| format!("invalid NekoGate IPC pipe name: {e}"))?;
+    #[cfg(unix)]
+    let name = std::env::temp_dir().join("nekogate-control.sock")
+        .to_fs_name::<GenericFilePath>()
+        .map_err(|e| format!("invalid NekoGate IPC socket path: {e}"))?;
+
+    let mut stream = ConnectOptions::new().name(name).connect_sync()
+        .map_err(|e| format!("cannot connect to NekoGate IPC endpoint: {e}"))?;
+    serde_json::to_writer(&mut stream, &request)
+        .map_err(|e| format!("encode request failed: {e}"))?;
     stream.write_all(b"\n").map_err(|e| format!("send request failed: {e}"))?;
 
     let mut response = String::new();
-    BufReader::new(stream)
-        .read_line(&mut response)
-        .map_err(|e| format!("read ViaProxy response failed: {e}"))?;
+    BufReader::new(stream).read_line(&mut response)
+        .map_err(|e| format!("read NekoGate IPC response failed: {e}"))?;
     if response.trim().is_empty() {
-        return Err("ViaProxy returned an empty response".to_string());
+        return Err("NekoGate IPC returned an empty response".to_string());
     }
-    serde_json::from_str(&response).map_err(|e| format!("invalid ViaProxy response: {e}"))
+    serde_json::from_str(&response).map_err(|e| format!("invalid NekoGate IPC response: {e}"))
 }
 
 fn execute(action: &str, fields: serde_json::Value, logger: &Logger) -> String {
