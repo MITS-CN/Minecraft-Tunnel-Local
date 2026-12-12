@@ -14,7 +14,7 @@ final class NekoGateConnectionDiagnosticListener {
 
     @EventHandler
     public void onConnect(ConnectEvent event) {
-        if (this.diagnostics == null) return;
+        if (this.diagnostics == null || !this.diagnostics.isEnabled()) return;
         ProxyConnection connection = event.getProxyConnection();
         NekoGateConnectionDiagnosticHandler handler =
                 new NekoGateConnectionDiagnosticHandler(this.diagnostics, connection);
