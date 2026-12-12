@@ -7,6 +7,7 @@ use std::time::{Duration, SystemTime};
 
 use crate::logger::Logger;
 use crate::mc::*;
+use crate::protocol::ProtocolStateProfile;
 use crate::util::*;
 
 static GLOBAL_UPLOAD: AtomicU64 = AtomicU64::new(0);
@@ -402,7 +403,8 @@ pub fn handle_client(
                                 conn_id, p.state
                             ));
                         }
-                        (ConnState::Config, 0x03) => {
+                        (ConnState::Config, packet_id)
+                            if packet_id == profile.configuration_finish_packet_id => {
                             p.config_finish_sent = true;
                             logger.info(&format!("[{}] Finish Config 下发", conn_id));
                         }
