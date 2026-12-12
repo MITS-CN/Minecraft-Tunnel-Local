@@ -305,12 +305,23 @@ fn main() {
             match entry.accept() {
                 Ok((client, _)) => {
                     accepted_any = true;
+                    let permit = match proxy::reserve_connection() {
+                        Some(permit) => permit,
+                        None => {
+                            logger.warn(&format!(
+                                "代理连接数已达到上限 {}，拒绝新连接",
+                                proxy::MAX_ACTIVE_CONNECTIONS
+                            ));
+                            drop(client);
+                            continue;
+                        }
+                    };
                     let viaproxy_host = viaproxy_host.clone();
                     let viaproxy_port = a.viaproxy_port;
                     let players = players.clone();
                     let logger = logger.clone();
                     std::thread::spawn(move || {
-                        proxy::handle_client(client, viaproxy_host, viaproxy_port, players, logger);
+                        proxy::handle_client(client, viaproxy_host, viaproxy_port, players, logger, permit);
                     });
                 }
                 Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
