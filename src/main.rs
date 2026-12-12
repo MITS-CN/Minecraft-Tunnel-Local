@@ -143,39 +143,39 @@ fn main() {
     // Always run Gradle before launch. Gradle is incremental, and this prevents
     // an existing but stale plugin JAR from surviving after source updates.
     logger.info("[ViaProxy] 正在检查并构建聊天插件（Gradle 增量构建）...");
-        // Inherit the console streams instead of buffering them. This keeps Gradle's
-        // progress visible and, crucially, ensures startup failures are not hidden
-        // when the asynchronous logger thread is stopped by an early return.
-        #[cfg(windows)]
-        let build_result = std::process::Command::new("powershell")
-            .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "scripts/build-viaproxy-plugin.ps1"])
-            .current_dir(&cwd)
-            .status();
-        #[cfg(not(windows))]
-        let build_result = std::process::Command::new("sh")
-            .args(["scripts/build-viaproxy-plugin.sh"])
-            .current_dir(&cwd)
-            .status();
+    // Inherit the console streams instead of buffering them. This keeps Gradle's
+    // progress visible and, crucially, ensures startup failures are not hidden
+    // when the asynchronous logger thread is stopped by an early return.
+    #[cfg(windows)]
+    let build_result = std::process::Command::new("powershell")
+        .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "scripts/build-viaproxy-plugin.ps1"])
+        .current_dir(&cwd)
+        .status();
+    #[cfg(not(windows))]
+    let build_result = std::process::Command::new("sh")
+        .args(["scripts/build-viaproxy-plugin.sh"])
+        .current_dir(&cwd)
+        .status();
 
-        match build_result {
-            Ok(status) if status.success() => {
-                println!("[ViaProxy] Gradle 插件构建成功。");
-            }
-            Ok(status) => {
-                eprintln!(
-                    "[ViaProxy] 插件构建失败，Gradle 退出状态: {}。请检查上方 Gradle 输出。",
-                    status
-                );
-                return;
-            }
-            Err(e) => {
-                eprintln!(
-                    "[ViaProxy] 无法执行 Gradle 自动构建脚本: {}。请检查 PowerShell 或 sh 是否可用。",
-                    e
-                );
-                return;
-            }
+    match build_result {
+        Ok(status) if status.success() => {
+            println!("[ViaProxy] Gradle 插件构建成功。");
         }
+        Ok(status) => {
+            eprintln!(
+                "[ViaProxy] 插件构建失败，Gradle 退出状态: {}。请检查上方 Gradle 输出。",
+                status
+            );
+            return;
+        }
+        Err(e) => {
+            eprintln!(
+                "[ViaProxy] 无法执行 Gradle 自动构建脚本: {}。请检查 PowerShell 或 sh 是否可用。",
+                e
+            );
+            return;
+        }
+    }
 
     let plugin_jar = match plugin_candidates.iter().find(|path| path.is_file()) {
         Some(path) => path,
