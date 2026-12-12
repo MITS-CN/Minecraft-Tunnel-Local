@@ -13,7 +13,7 @@ static GLOBAL_UPLOAD: AtomicU64 = AtomicU64::new(0);
 static GLOBAL_DOWNLOAD: AtomicU64 = AtomicU64::new(0);
 pub static TOTAL_CONNECTIONS: AtomicU64 = AtomicU64::new(0);
 
-fn lock_players(players: &Players) -> std::sync::MutexGuard<'_, HashMap<String, PlayerInfo>> {
+fn lock_players(players: &Players) -> std::sync::MutexGuard<'_, HashMap<u64, Player>> {
     players.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
  }
 pub static ACTIVE_CONNECTIONS: AtomicU64 = AtomicU64::new(0);
