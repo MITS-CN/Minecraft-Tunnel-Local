@@ -236,7 +236,7 @@ impl Logger {
         if pool.is_empty() {
             return String::new();
         }
-        let mut idx = self.pool_idx.lock().unwrap();
+        let mut idx = self.pool_idx.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let i = idx.entry(key.to_string()).or_insert(0);
         let v = pool[*i % pool.len()].clone();
         *i += 1;
