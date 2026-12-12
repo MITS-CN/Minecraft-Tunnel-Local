@@ -24,6 +24,32 @@ pub fn global_down() -> u64 {
 const CONNECT_TIMEOUT_SECS: u64 = 10;
 const CONNECT_RETRY: u32 = 1;
 const HANDSHAKE_TIMEOUT_SECS: u64 = 5;
+const IDLE_TIMEOUT_SECS: u64 = 180;
+const WRITE_TIMEOUT_SECS: u64 = 30;
+pub const MAX_ACTIVE_CONNECTIONS: u64 = 256;
+
+/// Reserves an active-connection slot before the accept loop creates a worker thread.
+pub fn reserve_connection() -> Option<ConnectionPermit> {
+    let mut active = ACTIVE_CONNECTIONS.load(Ordering::Relaxed);
+    loop {
+        if active >= MAX_ACTIVE_CONNECTIONS {
+            return None;
+        }
+        match ACTIVE_CONNECTIONS.compare_exchange_weak(
+            active, active + 1, Ordering::AcqRel, Ordering::Relaxed,
+        ) {
+            Ok(_) => return Some(ConnectionPermit),
+            Err(actual) => active = actual,
+        }
+    }
+}
+
+pub struct ConnectionPermit;
+impl Drop for ConnectionPermit {
+    fn drop(&mut self) {
+        ACTIVE_CONNECTIONS.fetch_sub(1, Ordering::AcqRel);
+    }
+}
 
 pub struct Player {
     pub state: ConnState,
@@ -84,7 +110,6 @@ pub fn handle_client(
                 conn_id,
                 pick_text(&logger.texts().no_data_msgs)
             ));
-            ACTIVE_CONNECTIONS.fetch_sub(1, Ordering::Relaxed);
             return;
         }
         Ok(None) => {
@@ -93,7 +118,6 @@ pub fn handle_client(
                 conn_id,
                 pick_text(&logger.texts().read_timeout_msgs)
             ));
-            ACTIVE_CONNECTIONS.fetch_sub(1, Ordering::Relaxed);
             return;
         }
         Err(e) => {
@@ -103,7 +127,6 @@ pub fn handle_client(
                 pick_text(&logger.texts().read_error_msgs),
                 e
             ));
-            ACTIVE_CONNECTIONS.fetch_sub(1, Ordering::Relaxed);
             return;
         }
     };
@@ -134,7 +157,6 @@ pub fn handle_client(
                     pick_text(&logger.texts().illegal_msgs),
                     h.next_state
                 ));
-                ACTIVE_CONNECTIONS.fetch_sub(1, Ordering::Relaxed);
                 return;
             }
         }
@@ -165,13 +187,27 @@ pub fn handle_client(
                 pick_text(&logger.texts().target_fail_msgs),
                 e
             ));
-            ACTIVE_CONNECTIONS.fetch_sub(1, Ordering::Relaxed);
             return;
         }
     };
 
     if let Err(e) = backend.set_nodelay(true) {
         logger.warn(&format!("[{}] 无法为 ViaProxy 套接字启用 TCP_NODELAY: {}", conn_id, e));
+    }
+
+    // Bound idle reads and stalled writes on both tunnel legs. Minecraft keep-alive
+    // traffic normally keeps healthy sessions active well inside this window.
+    if let Err(e) = client.set_read_timeout(Some(Duration::from_secs(IDLE_TIMEOUT_SECS))) {
+        logger.warn(&format!("[{}] 设置客户端空闲超时失败: {}", conn_id, e));
+    }
+    if let Err(e) = client.set_write_timeout(Some(Duration::from_secs(WRITE_TIMEOUT_SECS))) {
+        logger.warn(&format!("[{}] 设置客户端写入超时失败: {}", conn_id, e));
+    }
+    if let Err(e) = backend.set_read_timeout(Some(Duration::from_secs(IDLE_TIMEOUT_SECS))) {
+        logger.warn(&format!("[{}] 设置后端空闲超时失败: {}", conn_id, e));
+    }
+    if let Err(e) = backend.set_write_timeout(Some(Duration::from_secs(WRITE_TIMEOUT_SECS))) {
+        logger.warn(&format!("[{}] 设置后端写入超时失败: {}", conn_id, e));
     }
 
     logger.info(&format!(
@@ -190,14 +226,14 @@ pub fn handle_client(
         let (host_len, c) = read_varint_slice(&hs_pkt[a + b..]);
         if a == 0 || b == 0 || c == 0 || host_len < 0 {
             logger.warn(&format!("[{}] 转服握手格式异常，拒绝转发", conn_id));
-            ACTIVE_CONNECTIONS.fetch_sub(1, Ordering::Relaxed);
+
             return;
         }
         let state_offset = a + b + c + host_len as usize + 2;
         let mut packet = hs_pkt.clone();
         if state_offset >= packet.len() || packet[state_offset] != 3 {
             logger.warn(&format!("[{}] 转服握手意图编码异常，拒绝转发", conn_id));
-            ACTIVE_CONNECTIONS.fetch_sub(1, Ordering::Relaxed);
+
             return;
         }
         packet[state_offset] = 2;
@@ -212,13 +248,11 @@ pub fn handle_client(
         let mut bw = match backend.try_clone() {
             Ok(s) => s,
             Err(_) => {
-                ACTIVE_CONNECTIONS.fetch_sub(1, Ordering::Relaxed);
                 return;
             }
         };
         if let Err(e) = write_packet(&mut bw, &forwarded_handshake) {
             logger.warn(&format!("[{}] 握手转发失败: {}", conn_id, e));
-            ACTIVE_CONNECTIONS.fetch_sub(1, Ordering::Relaxed);
             return;
         }
     }
@@ -227,7 +261,6 @@ pub fn handle_client(
     let client_writer = match client.try_clone() {
         Ok(s) => Arc::new(Mutex::new(s)),
         Err(_) => {
-            ACTIVE_CONNECTIONS.fetch_sub(1, Ordering::Relaxed);
             return;
         }
     };
@@ -248,14 +281,12 @@ pub fn handle_client(
     let c_reader = match client.try_clone() {
         Ok(s) => s,
         Err(_) => {
-            ACTIVE_CONNECTIONS.fetch_sub(1, Ordering::Relaxed);
             return;
         }
     };
     let mut b_writer = match backend.try_clone() {
         Ok(s) => s,
         Err(_) => {
-            ACTIVE_CONNECTIONS.fetch_sub(1, Ordering::Relaxed);
             return;
         }
     };
@@ -378,7 +409,6 @@ pub fn handle_client(
     let _ = client_writer.lock().map(|w| w.shutdown(Shutdown::Both));
     let _ = up_handle.join();
     players.lock().unwrap().remove(&total);
-    ACTIVE_CONNECTIONS.fetch_sub(1, Ordering::Relaxed);
 
     let duration = SystemTime::now()
         .duration_since(start_ts)
