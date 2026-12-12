@@ -39,10 +39,10 @@ From the repository root:
 ```sh
 cargo fmt --check
 cargo build --release
-cargo run --release -- --target 127.0.0.1:25565
+cargo run --release -- --listen 0.0.0.0:25569 --target 127.0.0.1:25565
 ```
 
-Replace the target with the address of your actual Minecraft backend. The default target is localhost; the proxy will not silently send traffic to an unrelated public server.
+Replace the target with the address of your actual Minecraft backend. A backend on local port 25565 requires moving the public proxy listener to another port, as shown above. The program refuses to start without an explicit target; it will not silently send traffic to an unrelated public server or loop back into its own listener.
 
 By default, NekoProxy starts only its original `--listen` TCP entry point (`0.0.0.0:25565`). It does not bind port `25566` and does not require Login-Hall. The optional second game entry is enabled only when explicitly requested:
 
