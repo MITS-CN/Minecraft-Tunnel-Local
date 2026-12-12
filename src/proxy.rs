@@ -349,7 +349,7 @@ pub fn handle_client(
             ));
             let _ = client.shutdown(Shutdown::Both);
             let _ = backend.shutdown(Shutdown::Both);
-            lock_players(&players).remove(&total);
+            let _ = lock_players(&players).remove(&total);
             return;
         }
     };
