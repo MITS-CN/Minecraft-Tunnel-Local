@@ -148,7 +148,26 @@ cargo run --release -- --no-broadcast
 
 ## 控制台命令
 
-Rust 提供标准输入控制台，也会在本机开放一个 TCP 控制台（`127.0.0.1:25625`）。两种入口使用相同的命令处理逻辑。管理操作通过本机 IPC 转发给 ViaProxy 插件，不需要连接后端 RCON。
+Rust 始终提供标准输入控制台。可选 TCP 控制台仅在设置有效的 `NEKOGATE_CONSOLE_TOKEN`（至少 32 字节）时监听 `127.0.0.1:25625`；连接后必须先将令牌作为第一行发送，认证成功后才能执行管理命令。未配置令牌时，TCP 端口不会打开，标准输入控制台不受影响。TCP 客户端最多同时连接 8 个，认证阶段 10 秒超时，命令行长度限制为 4096 字节。
+
+启动示例：
+
+```sh
+export NEKOGATE_CONSOLE_TOKEN="$(openssl rand -hex 32)"
+cargo run --release
+```
+
+Windows PowerShell：
+
+```powershell
+$bytes = New-Object byte[] 32
+$rng = [Security.Cryptography.RandomNumberGenerator]::Create()
+$rng.GetBytes($bytes)
+$env:NEKOGATE_CONSOLE_TOKEN = [BitConverter]::ToString($bytes).Replace('-', '')
+cargo run --release
+```
+
+将同一个令牌配置到需要连接 TCP 控制台的本机管理客户端。不要把令牌提交到仓库、写入公开日志或分享给不可信进程。管理操作通过本机 IPC 转发给 ViaProxy 插件，不需要连接后端 RCON。
 
 | 命令 | 别名 | 用法与说明 |
 | --- | --- | --- |
@@ -181,7 +200,7 @@ help
 
 封禁数据库默认保存在 `plugins/NekoGate/bans.sqlite3`。请定期备份该文件；删除它会丢失本地封禁记录。封禁检查由 ViaProxy 插件执行，命令和封禁数据都不依赖后端服务器的 RCON。
 
-`op` / `deop` 只存在于 Rust 标准输入控制台和本机 TCP 控制台（`127.0.0.1:25625`），不会注册为游戏内命令。OP 状态写入 `plugins/NekoGate/permissions.properties`，执行后立即生效并在重启后保留；默认没有任何玩家获得扩展权限。
+`op` / `deop` 只存在于 Rust 标准输入控制台和启用了令牌认证的本机 TCP 控制台（`127.0.0.1:25625`），不会注册为游戏内命令。OP 状态写入 `plugins/NekoGate/permissions.properties`，执行后立即生效并在重启后保留；默认没有任何玩家获得扩展权限。
 
 ## NekoGate 独立账号认证
 
@@ -244,7 +263,7 @@ logging.locations=true
 - 默认的 Minecraft 监听地址是 `0.0.0.0:25565`，这意味着代理会接受来自所有网络接口的连接。请通过防火墙控制可访问范围。
 - ViaProxy 的监听地址由 Rust 程序设置为本机回环地址，默认端口为 `25568`。
 - NekoGate 与 ViaProxy 插件之间使用本机 IPC：Windows Named Pipe `\\\\.\\pipe\\nekogate-control`；Linux/macOS 使用运行目录 `plugins/NekoGate/nekogate-control.sock`。Unix socket 文件限制为当前用户读写，Windows 管道拒绝远程客户端。
-- Rust TCP 管理控制台仍绑定在 `127.0.0.1:25625`，仅供本机访问。NekoGate IPC 不监听 TCP 端口；请保持运行目录和临时目录的文件权限安全。
+- Rust TCP 管理控制台默认关闭；只有设置 `NEKOGATE_CONSOLE_TOKEN` 后才会绑定 `127.0.0.1:25625`，并要求每个客户端先认证。NekoGate IPC 不监听 TCP 端口；Windows Named Pipe DACL 限制为当前进程用户 SID，Unix socket 权限为 0600。
 - ViaProxy 启动参数当前使用 `--auth-method NONE`。请确认后端服务器的在线模式、身份验证和访问控制符合你的部署需求。
 
 ## 项目结构
