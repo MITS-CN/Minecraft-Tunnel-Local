@@ -13,6 +13,7 @@ import com.sun.jna.platform.win32.Kernel32Util;
 import com.sun.jna.platform.win32.WinBase;
 import com.sun.jna.platform.win32.WinNT;
 import com.sun.jna.platform.win32.WinError;
+import com.sun.jna.platform.win32.WinDef;
 import com.sun.jna.ptr.IntByReference;
 
 import java.io.BufferedReader;
@@ -229,7 +230,7 @@ final class NekoGateIpcServer implements AutoCloseable {
 
         try {
             WinBase.SECURITY_ATTRIBUTES attributes = new WinBase.SECURITY_ATTRIBUTES();
-            attributes.dwLength = attributes.size();
+            attributes.dwLength = new WinDef.DWORD(attributes.size());
             attributes.lpSecurityDescriptor = descriptor.getValue();
             attributes.bInheritHandle = false;
             attributes.write();
@@ -335,7 +336,7 @@ final class NekoGateIpcServer implements AutoCloseable {
         }
         ServerSocketChannel server = unixServer;
         if (server != null) try { server.close(); } catch (IOException ignored) { }
-        for (WinNT.HANDLE pipe : openPipes.toArray(WinNT.HANDLE[]::new)) closeWindowsPipe(pipe);
+        for (WinNT.HANDLE openPipe : openPipes.toArray(WinNT.HANDLE[]::new)) closeWindowsPipe(openPipe);
         clients.shutdownNow();
         deadlines.shutdownNow();
         Thread worker = thread;
