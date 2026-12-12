@@ -62,7 +62,7 @@ final class NekoGateExtensionLoader implements AutoCloseable {
         for (int i = this.loaded.size() - 1; i >= 0; i--) {
             NekoGateExtension extension = this.loaded.get(i);
             try { extension.onDisable(); }
-            catch (Throwable error) {
+            catch (Exception | LinkageError | ServiceConfigurationError error) {
                 if (this.diagnostics != null) this.diagnostics.error("extension.disable_failed",
                         java.util.Map.of("extension", extension.getClass().getName()), error);
             }
