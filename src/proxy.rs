@@ -70,6 +70,7 @@ pub fn handle_client(
     t_port: u16,
     players: Players,
     logger: Arc<Logger>,
+    _permit: ConnectionPermit,
 ) {
     // The listener is nonblocking for accept(); explicitly make each accepted
     // client stream blocking before handing it to the packet-reading threads.
