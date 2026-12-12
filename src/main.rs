@@ -350,7 +350,7 @@ fn main() {
         let mut accepted_any = false;
         for entry in &listeners {
             match entry.accept() {
-                Ok((client, _)) => {
+                Ok((client, client_addr)) => {
                     accepted_any = true;
                     let permit = match proxy::reserve_connection() {
                         Some(permit) => permit,
@@ -366,10 +366,27 @@ fn main() {
                     let viaproxy_host = viaproxy_host.clone();
                     let viaproxy_port = a.viaproxy_port;
                     let players = players.clone();
-                    let logger = logger.clone();
-                    std::thread::spawn(move || {
-                        proxy::handle_client(client, viaproxy_host, viaproxy_port, players, logger, permit);
-                    });
+                    let worker_logger = logger.clone();
+                    let error_logger = logger.clone();
+                    let spawn_result = std::thread::Builder::new()
+                        .name(format!("nekoproxy-client-{}", client_addr))
+                        .stack_size(512 * 1024)
+                        .spawn(move || {
+                            proxy::handle_client(
+                                client,
+                                viaproxy_host,
+                                viaproxy_port,
+                                players,
+                                worker_logger,
+                                permit,
+                            );
+                        });
+                    if let Err(error) = spawn_result {
+                        error_logger.error(&format!(
+                            "无法为客户端 {} 创建代理工作线程: {}",
+                            client_addr, error
+                        ));
+                    }
                 }
                 Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
                 Err(e) => logger.error(&format!("Accept 错误: {}", e)),
