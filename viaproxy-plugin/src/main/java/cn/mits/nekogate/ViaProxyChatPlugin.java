@@ -40,7 +40,6 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 public final class ViaProxyChatPlugin extends ViaProxyPlugin {
-    private static final int DEFAULT_PORT = 25626;
     private final AtomicBoolean running = new AtomicBoolean();
     private final Set<String> rejectedSessions = ConcurrentHashMap.newKeySet();
     private volatile NekoGateIpcServer ipcServer;
@@ -173,18 +172,6 @@ public final class ViaProxyChatPlugin extends ViaProxyPlugin {
             Connection db = this.database;
             this.database = null;
             if (db != null) try { db.close(); } catch (SQLException ignored) { }
-        }
-    }
-
-    private static int readPort() {
-        String value = System.getenv("NEKOGATE_CONTROL_PORT");
-        if (value == null || value.isBlank()) return DEFAULT_PORT;
-        try {
-            int port = Integer.parseInt(value);
-            if (port < 1 || port > 65535) throw new NumberFormatException("out of range");
-            return port;
-        } catch (NumberFormatException e) {
-            throw new IllegalArgumentException("Invalid NEKOGATE_CONTROL_PORT: " + value, e);
         }
     }
 
