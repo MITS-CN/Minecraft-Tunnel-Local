@@ -1,18 +1,15 @@
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
-use interprocess::local_socket::{prelude::*, ConnectOptions, GenericFilePath, GenericNamespaced};
+use interprocess::local_socket::{prelude::*, ConnectOptions, GenericFilePath};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use crate::logger::Logger;
 use crate::proxy::Players;
 
-#[cfg(windows)]
-const CONTROL_PIPE: &str = "nekogate-control";
-
 fn send_control(request: serde_json::Value) -> Result<serde_json::Value, String> {
     #[cfg(windows)]
-    let name = CONTROL_PIPE.to_ns_name::<GenericNamespaced>()
+    let name = Path::new(r"\\.\pipe\nekogate-control").to_fs_name::<GenericFilePath>()
         .map_err(|e| format!("invalid NekoGate IPC pipe name: {e}"))?;
     #[cfg(unix)]
     let name = std::env::temp_dir().join("nekogate-control.sock")
