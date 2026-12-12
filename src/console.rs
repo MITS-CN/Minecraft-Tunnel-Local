@@ -5,7 +5,6 @@ use interprocess::{local_socket::{prelude::*, ConnectOptions, GenericFilePath}, 
 use std::time::Duration;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
 
 use crate::logger::Logger;
 use crate::proxy::Players;
