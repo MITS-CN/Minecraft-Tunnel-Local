@@ -40,10 +40,9 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 public final class ViaProxyChatPlugin extends ViaProxyPlugin {
-    private static final int DEFAULT_PORT = 25626;
     private final AtomicBoolean running = new AtomicBoolean();
     private final Set<String> rejectedSessions = ConcurrentHashMap.newKeySet();
-    private volatile ServerSocket serverSocket;
+    private volatile NekoGateIpcServer ipcServer;
     private final Map<ProtocolVersion, ClientboundPacketInjection> packetInjections = new ConcurrentHashMap<>();
     private volatile Connection database;
     private final Object databaseLock = new Object();
@@ -99,33 +98,20 @@ public final class ViaProxyChatPlugin extends ViaProxyPlugin {
         this.extensionLoader.load(dataDirectory.resolve("extensions"), this.extensionApi);
         ViaProxy.EVENT_MANAGER.register(new ActivityListener());
         ViaProxy.EVENT_MANAGER.register(new NekoGateConnectionDiagnosticListener(this.diagnosticLogger));
-        int port = readPort();
-        try {
-            ServerSocket server = new ServerSocket();
-            server.setReuseAddress(true);
-            server.bind(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), port));
-            this.serverSocket = server;
-            this.running.set(true);
-            Thread control = new Thread(this::acceptLoop, "nekogate-control");
-            control.setDaemon(true);
-            control.start();
-            Thread bans = new Thread(this::banEnforcementLoop, "nekogate-ban-enforcement");
-            bans.setDaemon(true);
-            bans.start();
-            System.out.println("[NekoGate] Control listening on 127.0.0.1:" + port);
-        } catch (IOException e) {
-            NekoGateAuthService auth = this.authService;
-            if (auth != null) auth.close();
-            closeDatabase();
-            throw new IllegalStateException("Could not bind NekoGate control port " + port, e);
-        }
+        this.running.set(true);
+        this.ipcServer = new NekoGateIpcServer(this::handleControlRequest);
+        this.ipcServer.start();
+        Thread bans = new Thread(this::banEnforcementLoop, "nekogate-ban-enforcement");
+        bans.setDaemon(true);
+        bans.start();
     }
 
     @Override
     public void onDisable() {
         this.running.set(false);
-        ServerSocket server = this.serverSocket;
-        if (server != null) try { server.close(); } catch (IOException ignored) { }
+        NekoGateIpcServer ipc = this.ipcServer;
+        this.ipcServer = null;
+        if (ipc != null) ipc.close();
         NekoGateExtensionLoader loader = this.extensionLoader;
         if (loader != null) loader.close();
         CommandRegistry.Registration ngRegistration = this.ngCommandRegistration;
@@ -189,60 +175,30 @@ public final class ViaProxyChatPlugin extends ViaProxyPlugin {
         }
     }
 
-    private static int readPort() {
-        String value = System.getenv("NEKOGATE_CONTROL_PORT");
-        if (value == null || value.isBlank()) return DEFAULT_PORT;
+    private String handleControlRequest(String line) {
+        if (line == null || line.length() > 65536) {
+            return error("empty or oversized request").toString();
+        }
         try {
-            int port = Integer.parseInt(value);
-            if (port < 1 || port > 65535) throw new NumberFormatException("out of range");
-            return port;
-        } catch (NumberFormatException e) {
-            throw new IllegalArgumentException("Invalid NEKOGATE_CONTROL_PORT: " + value, e);
-        }
-    }
-
-    private void acceptLoop() {
-        while (this.running.get()) {
-            try {
-                Socket socket = this.serverSocket.accept();
-                socket.setSoTimeout(5000);
-                handle(socket);
-            } catch (IOException e) {
-                if (this.running.get()) System.err.println("[NekoGate] Control socket error: " + e);
-            }
-        }
-    }
-
-    private void handle(Socket socket) {
-        try (socket;
-             BufferedReader reader = new BufferedReader(new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8));
-             BufferedWriter writer = new BufferedWriter(new OutputStreamWriter(socket.getOutputStream(), StandardCharsets.UTF_8))) {
-            String line = reader.readLine();
-            if (line == null || line.length() > 65536) {
-                writeResponse(writer, error("empty or oversized request"));
-                return;
-            }
-            try {
-                JsonObject request = JsonParser.parseString(line).getAsJsonObject();
-                String action = required(request, "action");
-                JsonObject response = switch (action) {
-                    case "say" -> say(required(request, "message"));
-                    case "tell" -> tell(required(request, "player"), required(request, "message"));
-                    case "kick" -> kick(required(request, "player"), optional(request, "reason", "Kicked by an operator"));
-                    case "ban" -> ban(required(request, "player"), optional(request, "reason", "Banned by an operator"));
-                    case "unban" -> unban(required(request, "player"));
-                    case "banlist" -> banList();
-                    case "list" -> listPlayers();
-                    case "op" -> setOperator(required(request, "player"), true);
-                    case "deop" -> setOperator(required(request, "player"), false);
-                    default -> error("unknown action: " + action);
-                };
-                writeResponse(writer, response);
-            } catch (Exception e) {
-                writeResponse(writer, error(e.getMessage() == null ? e.toString() : e.getMessage()));
-            }
-        } catch (IOException e) {
-            System.err.println("[NekoGate] Failed to handle control request: " + e);
+            JsonObject request = JsonParser.parseString(line).getAsJsonObject();
+            int protocolVersion = request.has("protocolVersion") ? request.get("protocolVersion").getAsInt() : 1;
+            if (protocolVersion != 1) return error("unsupported IPC protocol version: " + protocolVersion).toString();
+            String action = required(request, "action");
+            JsonObject response = switch (action) {
+                case "say" -> say(required(request, "message"));
+                case "tell" -> tell(required(request, "player"), required(request, "message"));
+                case "kick" -> kick(required(request, "player"), optional(request, "reason", "Kicked by an operator"));
+                case "ban" -> ban(required(request, "player"), optional(request, "reason", "Banned by an operator"));
+                case "unban" -> unban(required(request, "player"));
+                case "banlist" -> banList();
+                case "list" -> listPlayers();
+                case "op" -> setOperator(required(request, "player"), true);
+                case "deop" -> setOperator(required(request, "player"), false);
+                default -> error("unknown action: " + action);
+            };
+            return response.toString();
+        } catch (Exception error) {
+            return error(error.getMessage() == null ? error.toString() : error.getMessage()).toString();
         }
     }
 

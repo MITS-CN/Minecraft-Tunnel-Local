@@ -7,5 +7,6 @@ edition = "2021"
 flate2 = { version = "1.0", default-features = false, features = ["rust_backend"] }
 serde_json = "1.0"
 ctrlc = "3.4"
+interprocess = "2.4.4"
 
 [workspace]

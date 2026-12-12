@@ -28,7 +28,7 @@ Before starting ViaProxy, NekoGate checks the latest successful official ViaProx
 
 On first launch, NekoGate automatically downloads Gradle 9.1.0 when it is not already cached, verifies the official SHA-256 checksum, builds the plugin, and copies it into the ViaProxy `plugins` directory. You do not need to install Gradle or add it to PATH. The Gradle distribution is cached under the user's local cache directory. A compatible JDK (17 or newer) is still required.
 
-The plugin exposes a loopback-only control socket on port 25626; it is not reachable from the LAN.
+The plugin exposes a local IPC endpoint for the Rust control console: a Windows named pipe (`\\\\.\\pipe\\nekogate-control`) or a Unix domain socket (`plugins/NekoGate/nekogate-control.sock`). No TCP control port is opened.
 
 ## Chat injection
 

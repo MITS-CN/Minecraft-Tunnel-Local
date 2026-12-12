@@ -19,6 +19,8 @@ dependencies {
     // Bundle SQLite JDBC and Bouncy Castle for the standalone NekoGate plugin.
     implementation('org.xerial:sqlite-jdbc:3.50.3.0')
     implementation('org.bouncycastle:bcprov-jdk18on:1.81')
+    // Native Windows named-pipe transport for the local IPC control channel.
+    implementation('net.java.dev.jna:jna-platform:5.18.1')
 }
 
 tasks.withType(JavaCompile).configureEach {
