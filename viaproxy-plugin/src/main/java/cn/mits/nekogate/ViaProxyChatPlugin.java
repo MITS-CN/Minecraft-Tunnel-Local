@@ -11,6 +11,7 @@ import com.viaversion.viaversion.api.protocol.packet.VersionedPacketTransformer;
 import com.viaversion.viaversion.api.protocol.version.ProtocolVersion;
 import com.viaversion.viaversion.api.type.Types;
 import com.viaversion.viaversion.protocols.v1_21_9to1_21_11.packet.ClientboundPackets1_21_11;
+import com.viaversion.viaversion.protocols.v1_19_3to1_19_4.packet.ClientboundPackets1_19_4;
 import com.viaversion.viaversion.protocols.v26_2to26_3.packet.ClientboundPackets26_3;
 import io.netty.channel.Channel;
 import net.raphimc.netminecraft.constants.ConnectionState;
@@ -580,10 +581,71 @@ public final class ViaProxyChatPlugin extends ViaProxyPlugin {
             CompoundTag component = new CompoundTag();
             component.putString("text", message);
             ClientboundPacketInjection injection = getClientboundPacketInjection(user);
-            return injection.transformer().scheduleSend(user, injection.systemChat(), packet -> {
+            var transformed = injection.transformer().transform(user, injection.systemChat(), packet -> {
                 packet.write(Types.TRUSTED_TAG, component);
                 packet.write(Types.BOOLEAN, false);
             });
+            if (transformed == null) {
+                NekoGateDiagnosticLogger diagnostics = this.diagnosticLogger;
+                if (diagnostics != null) diagnostics.info("packet_injection.chat_cancelled", Map.of(
+                        "player", String.valueOf(connection.getGameProfile() == null ? null : connection.getGameProfile().getName()),
+                        "clientProtocol", String.valueOf(connection.getClientVersion()),
+                        "serverProtocol", String.valueOf(connection.getServerVersion())));
+                return false;
+            }
+
+            ProtocolVersion viaClientProtocol = user.getProtocolInfo().protocolVersion();
+            int proxyClientProtocol = connection.getClientVersion().getVersion();
+            var targetPacketType = transformed.getPacketType();
+            int targetPacketId = transformed.getId();
+            NekoGateDiagnosticLogger diagnostics = this.diagnosticLogger;
+            if (diagnostics != null && viaClientProtocol.equals(ProtocolVersion.v1_20)) {
+                diagnostics.info("packet_injection.chat_target", Map.of(
+                        "player", String.valueOf(connection.getGameProfile() == null ? null : connection.getGameProfile().getName()),
+                        "proxyClientProtocol", Integer.toString(proxyClientProtocol),
+                        "viaClientProtocol", viaClientProtocol.getName(),
+                        "serverProtocol", String.valueOf(connection.getServerVersion()),
+                        "sourcePacket", injection.systemChat().getName(),
+                        "sourcePacketId", Integer.toString(injection.systemChat().getId()),
+                        "targetPacket", targetPacketType == null ? "<raw>" : targetPacketType.getName(),
+                        "targetPacketClass", targetPacketType == null ? "<raw>" : targetPacketType.getClass().getName(),
+                        "targetPacketId", Integer.toString(targetPacketId),
+                        "expectedPacketId", Integer.toString(ClientboundPackets1_19_4.SYSTEM_CHAT.getId())));
+            }
+
+            if (proxyClientProtocol != viaClientProtocol.getVersion()) {
+                IllegalStateException mismatch = new IllegalStateException(
+                        "ViaVersion client protocol " + viaClientProtocol.getVersion()
+                                + " does not match ViaProxy client protocol " + proxyClientProtocol);
+                if (diagnostics != null) diagnostics.error("packet_injection.chat_protocol_mismatch", Map.of(
+                        "player", String.valueOf(connection.getGameProfile() == null ? null : connection.getGameProfile().getName()),
+                        "proxyClientProtocol", Integer.toString(proxyClientProtocol),
+                        "viaClientProtocol", viaClientProtocol.getName(),
+                        "serverProtocol", String.valueOf(connection.getServerVersion()),
+                        "targetPacket", targetPacketType == null ? "<raw>" : targetPacketType.getName(),
+                        "targetPacketId", Integer.toString(targetPacketId)), mismatch);
+                return false;
+            }
+
+            if (viaClientProtocol.equals(ProtocolVersion.v1_20)
+                    && targetPacketId != ClientboundPackets1_19_4.SYSTEM_CHAT.getId()) {
+                IllegalStateException mismatch = new IllegalStateException(
+                        "Expected 1.20/1.20.1 SYSTEM_CHAT packet id "
+                                + ClientboundPackets1_19_4.SYSTEM_CHAT.getId()
+                                + " but ViaVersion produced " + targetPacketId);
+                if (diagnostics != null) diagnostics.error("packet_injection.chat_target_mismatch", Map.of(
+                        "player", String.valueOf(connection.getGameProfile() == null ? null : connection.getGameProfile().getName()),
+                        "clientProtocol", viaClientProtocol.getName(),
+                        "serverProtocol", String.valueOf(connection.getServerVersion()),
+                        "sourcePacket", injection.systemChat().getName(),
+                        "targetPacket", targetPacketType == null ? "<raw>" : targetPacketType.getName(),
+                        "targetPacketId", Integer.toString(targetPacketId),
+                        "expectedPacketId", Integer.toString(ClientboundPackets1_19_4.SYSTEM_CHAT.getId())), mismatch);
+                return false;
+            }
+
+            transformed.scheduleSendRaw();
+            return true;
         } catch (Throwable error) {
             NekoGateDiagnosticLogger diagnostics = this.diagnosticLogger;
             if (diagnostics != null) diagnostics.error("packet_injection.chat_failed", Map.of(
