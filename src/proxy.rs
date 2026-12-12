@@ -496,6 +496,15 @@ mod transfer_handshake_tests {
     use super::*;
 
     #[test]
+    fn connection_permit_reserves_and_releases_one_slot() {
+        let before = ACTIVE_CONNECTIONS.load(Ordering::Relaxed);
+        let permit = reserve_connection().expect("connection slot should be available");
+        assert_eq!(ACTIVE_CONNECTIONS.load(Ordering::Relaxed), before + 1);
+        drop(permit);
+        assert_eq!(ACTIVE_CONNECTIONS.load(Ordering::Relaxed), before);
+    }
+
+    #[test]
     fn locates_transfer_intention_after_varint_encoded_host() {
         let host = b"localhost";
         let mut packet = vec![0x00];
