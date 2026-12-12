@@ -170,7 +170,7 @@ impl Logger {
                     let _ = output.flush();
                 }
             }
-        }).expect("无法启动异步日志线程");
+        })?;
 
         Logger {
             level_names,
