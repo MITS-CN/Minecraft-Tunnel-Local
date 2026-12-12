@@ -118,9 +118,11 @@ final class NekoGateIpcServer implements AutoCloseable {
             } catch (IOException error) {
                 if (running.get()) System.err.println("[NekoGate] IPC named-pipe request failed: " + error);
             } finally {
-                activePipe = null;
-                Kernel32.INSTANCE.DisconnectNamedPipe(pipe);
-                Kernel32.INSTANCE.CloseHandle(pipe);
+                if (activePipe == pipe) {
+                    activePipe = null;
+                    Kernel32.INSTANCE.DisconnectNamedPipe(pipe);
+                    Kernel32.INSTANCE.CloseHandle(pipe);
+                }
             }
         }
     }
@@ -174,7 +176,10 @@ final class NekoGateIpcServer implements AutoCloseable {
     public void close() {
         running.set(false);
         WinNT.HANDLE pipe = activePipe;
-        if (pipe != null) Kernel32.INSTANCE.CloseHandle(pipe);
+        if (pipe != null) {
+            activePipe = null;
+            Kernel32.INSTANCE.CloseHandle(pipe);
+        }
         ServerSocketChannel server = unixServer;
         if (server != null) try { server.close(); } catch (IOException ignored) { }
         Thread worker = thread;
