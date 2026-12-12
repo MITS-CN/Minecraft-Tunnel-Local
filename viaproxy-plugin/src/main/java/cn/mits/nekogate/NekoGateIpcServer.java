@@ -45,6 +45,7 @@ final class NekoGateIpcServer implements AutoCloseable {
     static final Path UNIX_SOCKET = Path.of("plugins", "NekoGate", "nekogate-control.sock").toAbsolutePath().normalize();
 
     private static final int MAX_REQUEST_BYTES = 65_536;
+    private static final int MAX_PIPE_INSTANCES = 16;
     private static final long REQUEST_TIMEOUT_SECONDS = 5;
     private final ThreadPoolExecutor clients = new ThreadPoolExecutor(4, 4, 0L, TimeUnit.MILLISECONDS,
             new ArrayBlockingQueue<>(32), task -> {
@@ -151,7 +152,7 @@ final class NekoGateIpcServer implements AutoCloseable {
                     WINDOWS_PIPE,
                     WinBase.PIPE_ACCESS_DUPLEX,
                     WinBase.PIPE_TYPE_BYTE | WinBase.PIPE_READMODE_BYTE | WinBase.PIPE_WAIT | WinBase.PIPE_REJECT_REMOTE_CLIENTS,
-                    1, MAX_REQUEST_BYTES, MAX_REQUEST_BYTES, 0, null);
+                    MAX_PIPE_INSTANCES, MAX_REQUEST_BYTES, MAX_REQUEST_BYTES, 0, null);
             if (pipe == null || WinBase.INVALID_HANDLE_VALUE.equals(pipe)) {
                 if (running.get()) System.err.println("[NekoGate] CreateNamedPipe failed: " + Kernel32.INSTANCE.GetLastError());
                 sleepQuietly(500);
