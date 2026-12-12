@@ -207,7 +207,7 @@ final class NekoGateAuthService implements NekoGateAPI.AuthenticationService, Au
                 long replyStartedAt = System.nanoTime();
                 try {
                     reply.accept(response);
-                } catch (Throwable error) {
+                } catch (RuntimeException error) {
                     outcome = "reply_error";
                     System.err.println("[NekoGate][AUTH] Could not send authentication result: " + error.getClass().getSimpleName());
                 }
