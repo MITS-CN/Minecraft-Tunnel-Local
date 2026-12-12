@@ -13,8 +13,9 @@ fn send_control(request: serde_json::Value) -> Result<serde_json::Value, String>
     let name = Path::new(r"\\.\pipe\nekogate-control").to_fs_name::<GenericFilePath>()
         .map_err(|e| format!("invalid NekoGate IPC pipe name: {e}"))?;
     #[cfg(unix)]
-    let name = std::env::temp_dir().join("nekogate-control.sock")
-        .to_fs_name::<GenericFilePath>()
+    let socket_path = std::env::temp_dir().join("nekogate-control.sock");
+    #[cfg(unix)]
+    let name = socket_path.to_fs_name::<GenericFilePath>()
         .map_err(|e| format!("invalid NekoGate IPC socket path: {e}"))?;
 
     let mut stream = ConnectOptions::new().name(name).connect_sync()
