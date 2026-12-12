@@ -66,6 +66,8 @@ final class NekoGateDiagnosticLogger implements AutoCloseable {
         }
     }
 
+    boolean isEnabled() { return this.enabled; }
+
     synchronized void info(String event, Map<String, ?> context) {
         log("INFO", event, context, null);
     }
