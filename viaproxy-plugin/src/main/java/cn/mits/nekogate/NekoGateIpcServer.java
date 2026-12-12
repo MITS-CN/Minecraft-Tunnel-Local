@@ -203,7 +203,7 @@ final class NekoGateIpcServer implements AutoCloseable {
                     closeWindowsPipe(pipe);
                     activePipe = null;
                 }
-            } catch (Throwable error) {
+            } catch (RuntimeException | LinkageError error) {
                 closeWindowsPipe(pipe);
                 activePipe = null;
                 if (running.get()) System.err.println("[NekoGate] IPC named-pipe accept failed: " + error);
@@ -310,7 +310,7 @@ final class NekoGateIpcServer implements AutoCloseable {
         }
         try {
             return handler.apply(request);
-        } catch (Throwable error) {
+        } catch (RuntimeException error) {
             JsonObject response = new JsonObject();
             response.addProperty("ok", false);
             response.addProperty("message", error.getMessage() == null ? error.toString() : error.getMessage());
