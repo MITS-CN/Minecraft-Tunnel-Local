@@ -8,7 +8,7 @@ mod util;
 mod viaproxy;
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -73,6 +73,28 @@ fn parse_args() -> Args {
     a
 }
 
+fn has_runtime_layout(directory: &Path) -> bool {
+    let scripts = directory.join("scripts");
+    (scripts.join("build-viaproxy-plugin.ps1").is_file()
+        || scripts.join("build-viaproxy-plugin.sh").is_file())
+        && directory.join("viaproxy-plugin").join("build.gradle").is_file()
+}
+
+fn resolve_runtime_directory() -> PathBuf {
+    let current = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    if let Ok(executable) = std::env::current_exe() {
+        if let Some(executable_directory) = executable.parent() {
+            // Handles both packaged layouts and Cargo's target/<profile> layout.
+            for candidate in executable_directory.ancestors().take(5) {
+                if has_runtime_layout(candidate) {
+                    return candidate.to_path_buf();
+                }
+            }
+        }
+    }
+    current
+}
+
 fn main() {
     let a = parse_args();
     let target = match a.target.as_deref() {
@@ -83,11 +105,15 @@ fn main() {
         }
     };
 
-    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-    let base_dir = std::env::current_exe()
-        .ok()
-        .and_then(|p| p.parent().map(|p| p.to_path_buf()))
-        .unwrap_or_else(|| cwd.clone());
+    let runtime_dir = resolve_runtime_directory();
+    if let Err(error) = std::env::set_current_dir(&runtime_dir) {
+        eprintln!("[NekoProxy] 无法切换到运行目录 {}: {}", runtime_dir.display(), error);
+        return;
+    }
+    // Normalize the process working directory once so Rust paths, Java/ViaProxy,
+    // Gradle scripts, plugin data, logs, and Unix IPC all resolve from one root.
+    let cwd = runtime_dir.clone();
+    let base_dir = runtime_dir;
 
     // Cargo places the executable under target/<profile>, but runtime assets
     // live in the project working directory. Prefer the working directory
