@@ -323,10 +323,11 @@ pub fn handle_client(
             {
                 let mut lock = lock_players(&players_up);
                 if let Some(p) = lock.get_mut(&total) {
+                    let profile = ProtocolStateProfile::for_version(p.protocol_version);
                     if p.state == ConnState::Config && p.config_finish_sent {
                         if let Some(plain) = unwrap_payload(&pkt, p.compression_threshold) {
                             let (pid, _) = read_varint_slice(&plain);
-                            if pid == 0x03 {
+                            if pid == profile.configuration_finish_ack_packet_id {
                                 p.state = ConnState::Play;
                                 lg_up.info(&format!("[{}] -> Play", cid_up));
                             }
@@ -386,29 +387,21 @@ pub fn handle_client(
                 let thresh = p.compression_threshold;
                 if let Some(plain) = unwrap_payload(&pkt, thresh) {
                     let (pid, off) = read_varint_slice(&plain);
-                    match (p.state, pid) {
-                        (ConnState::Login, 0x03) => {
-                            let (t, _) = read_varint_slice(&plain[off..]);
-                            p.compression_threshold = t;
-                            logger.info(&format!("[{}] Set Compression t={}", conn_id, t));
-                        }
-                        (ConnState::Login, 0x02) => {
-                            if p.protocol_version >= 764 {
-                                p.state = ConnState::Config;
-                            } else {
-                                p.state = ConnState::Play;
-                            }
-                            logger.info(&format!(
-                                "[{}] Login Success -> {:?}",
-                                conn_id, p.state
-                            ));
-                        }
-                        (ConnState::Config, packet_id)
-                            if packet_id == profile.configuration_finish_packet_id => {
-                            p.config_finish_sent = true;
-                            logger.info(&format!("[{}] Finish Config 下发", conn_id));
-                        }
-                        _ => {}
+                    let profile = ProtocolStateProfile::for_version(p.protocol_version);
+                    if p.state == ConnState::Login && pid == profile.login_set_compression_packet_id {
+                        let (threshold, _) = read_varint_slice(&plain[off..]);
+                        p.compression_threshold = threshold;
+                        logger.info(&format!("[{}] Set Compression t={}", conn_id, threshold));
+                    } else if p.state == ConnState::Login && pid == profile.login_success_packet_id {
+                        p.state = if profile.has_configuration_state {
+                            ConnState::Config
+                        } else {
+                            ConnState::Play
+                        };
+                        logger.info(&format!("[{}] Login Success -> {:?}", conn_id, p.state));
+                    } else if p.state == ConnState::Config && pid == profile.configuration_finish_packet_id {
+                        p.config_finish_sent = true;
+                        logger.info(&format!("[{}] Finish Config 下发", conn_id));
                     }
                 }
             }
