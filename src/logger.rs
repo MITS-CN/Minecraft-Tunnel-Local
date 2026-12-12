@@ -138,7 +138,7 @@ pub struct Logger {
 }
 
 impl Logger {
-    pub fn new(data_dir: &Path, log_file: &Path, min_level: u8) -> Self {
+    pub fn new(data_dir: &Path, log_file: &Path, min_level: u8) -> std::io::Result<Self> {
         let (level_names, keyword_faces) = load_faces(&data_dir.join("faces.json"));
         let texts = load_texts(&data_dir.join("texts.json"));
 
