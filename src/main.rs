@@ -126,11 +126,17 @@ fn main() {
         .unwrap_or_else(|| cwd.join("data"));
     let log_file = cwd.join("Log").join("proxy.log");
 
-    let logger = Arc::new(Logger::new(
+    let logger = match Logger::new(
         &data_dir,
         &log_file,
         util::level_from_str(&a.log_level),
-    ));
+    ) {
+        Ok(logger) => Arc::new(logger),
+        Err(error) => {
+            eprintln!("无法启动异步日志线程: {}", error);
+            return;
+        }
+    };
 
     println!("{}", BANNER.trim_end_matches('\n'));
     println!("            {}", util::pick_text(&logger.texts().banner_tails));
