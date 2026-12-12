@@ -56,6 +56,16 @@ On startup, the NekoGate Gradle build script compiles the plugin and installs it
 
 The plugin exposes a local IPC endpoint for the Rust control console: a Windows named pipe or a Unix domain socket. This IPC carries only NekoGate/ViaProxy management messages; Minecraft client and backend traffic remains TCP.
 
+## Publish the extension API
+
+The core API is published as Maven coordinate `cn.mits:nekogate-api:1.6.0`. Before building extensions that consume the API, publish it to the local Maven repository:
+
+```sh
+gradle -p viaproxy-plugin publishToMavenLocal
+```
+
+Extension builds should declare `mavenLocal()` and `compileOnly 'cn.mits:nekogate-api:1.6.0'`; they must not package the API classes in their own JARs. CI workflows should check out this repository and run `publishToMavenLocal` before building dependent extensions.
+
 ## Chat injection
 
 The plugin creates protocol-aware chat packets through ViaVersion's transformation pipeline. Cross-version injection should be validated against the supported client protocol matrix before production deployment.
