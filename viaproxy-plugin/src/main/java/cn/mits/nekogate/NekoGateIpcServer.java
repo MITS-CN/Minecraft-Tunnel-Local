@@ -1,0 +1,175 @@
+package cn.mits.nekogate;
+
+import com.sun.jna.Memory;
+import com.sun.jna.platform.win32.Kernel32;
+import com.sun.jna.platform.win32.WinBase;
+import com.sun.jna.platform.win32.WinNT;
+import com.sun.jna.ptr.IntByReference;
+
+import java.io.BufferedReader;
+import java.io.BufferedWriter;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStreamReader;
+import java.io.OutputStreamWriter;
+import java.net.StandardProtocolFamily;
+import java.net.UnixDomainSocketAddress;
+import java.nio.ByteBuffer;
+import java.nio.channels.Channels;
+import java.nio.channels.ServerSocketChannel;
+import java.nio.channels.SocketChannel;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Function;
+
+/**
+ * Local-only IPC endpoint used by the Rust NekoProxy control console.
+ * Windows uses a named pipe; Unix-like systems use a Unix domain socket.
+ * The Minecraft client/backend TCP data path is deliberately unrelated.
+ */
+final class NekoGateIpcServer implements AutoCloseable {
+    static final String WINDOWS_PIPE = "\\\\.\\pipe\\nekogate-control";
+    static final Path UNIX_SOCKET = Path.of(System.getProperty("java.io.tmpdir"), "nekogate-control.sock");
+
+    private static final int MAX_REQUEST_BYTES = 65_536;
+    private final AtomicBoolean running = new AtomicBoolean();
+    private final Function<String, String> handler;
+    private volatile Thread thread;
+    private volatile WinNT.HANDLE activePipe;
+
+    NekoGateIpcServer(Function<String, String> handler) {
+        this.handler = handler;
+    }
+
+    void start() {
+        if (!running.compareAndSet(false, true)) return;
+        thread = new Thread(this::run, "nekogate-ipc");
+        thread.setDaemon(true);
+        thread.start();
+    }
+
+    private void run() {
+        if (isWindows()) runWindows();
+        else runUnix();
+    }
+
+    private void runUnix() {
+        try {
+            Files.deleteIfExists(UNIX_SOCKET);
+            try (ServerSocketChannel server = ServerSocketChannel.open(StandardProtocolFamily.UNIX)) {
+                server.bind(UnixDomainSocketAddress.of(UNIX_SOCKET));
+                System.out.println("[NekoGate] IPC listening on " + UNIX_SOCKET);
+                while (running.get()) {
+                    try (SocketChannel client = server.accept();
+                         BufferedReader reader = new BufferedReader(new InputStreamReader(
+                                 Channels.newInputStream(client), StandardCharsets.UTF_8));
+                         BufferedWriter writer = new BufferedWriter(new OutputStreamWriter(
+                                 Channels.newOutputStream(client), StandardCharsets.UTF_8))) {
+                        String request = reader.readLine();
+                        writer.write(process(request));
+                        writer.newLine();
+                        writer.flush();
+                    } catch (IOException error) {
+                        if (running.get()) System.err.println("[NekoGate] IPC request failed: " + error);
+                    }
+                }
+            }
+        } catch (IOException error) {
+            if (running.get()) throw new IllegalStateException("Could not start NekoGate Unix IPC server", error);
+        } finally {
+            try { Files.deleteIfExists(UNIX_SOCKET); } catch (IOException ignored) { }
+        }
+    }
+
+    private void runWindows() {
+        while (running.get()) {
+            WinNT.HANDLE pipe = Kernel32.INSTANCE.CreateNamedPipe(
+                    WINDOWS_PIPE,
+                    WinBase.PIPE_ACCESS_DUPLEX,
+                    WinBase.PIPE_TYPE_BYTE | WinBase.PIPE_READMODE_BYTE | WinBase.PIPE_WAIT,
+                    1, MAX_REQUEST_BYTES, MAX_REQUEST_BYTES, 0, null);
+            if (pipe == null || WinBase.INVALID_HANDLE_VALUE.equals(pipe)) {
+                if (running.get()) System.err.println("[NekoGate] CreateNamedPipe failed: " + Kernel32.INSTANCE.GetLastError());
+                sleepQuietly(500);
+                continue;
+            }
+            activePipe = pipe;
+            try {
+                boolean connected = Kernel32.INSTANCE.ConnectNamedPipe(pipe, null)
+                        || Kernel32.INSTANCE.GetLastError() == WinBase.ERROR_PIPE_CONNECTED;
+                if (connected && running.get()) {
+                    String request = readWindowsLine(pipe);
+                    byte[] response = (process(request) + "\n").getBytes(StandardCharsets.UTF_8);
+                    IntByReference written = new IntByReference();
+                    if (!Kernel32.INSTANCE.WriteFile(pipe, response, response.length, written, null)
+                            || written.getValue() != response.length) {
+                        System.err.println("[NekoGate] Failed to write IPC response: " + Kernel32.INSTANCE.GetLastError());
+                    }
+                }
+            } catch (IOException error) {
+                if (running.get()) System.err.println("[NekoGate] IPC named-pipe request failed: " + error);
+            } finally {
+                activePipe = null;
+                Kernel32.INSTANCE.DisconnectNamedPipe(pipe);
+                Kernel32.INSTANCE.CloseHandle(pipe);
+            }
+        }
+    }
+
+    private static String readWindowsLine(WinNT.HANDLE pipe) throws IOException {
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        byte[] buffer = new byte[1024];
+        while (bytes.size() <= MAX_REQUEST_BYTES) {
+            IntByReference read = new IntByReference();
+            if (!Kernel32.INSTANCE.ReadFile(pipe, buffer, buffer.length, read, null)) {
+                int error = Kernel32.INSTANCE.GetLastError();
+                if (error == WinBase.ERROR_BROKEN_PIPE) break;
+                throw new IOException("ReadFile failed: " + error);
+            }
+            if (read.getValue() == 0) break;
+            for (int i = 0; i < read.getValue(); i++) {
+                if (buffer[i] == '\n') return bytes.toString(StandardCharsets.UTF_8);
+                if (buffer[i] != '\r') bytes.write(buffer[i]);
+            }
+        }
+        if (bytes.size() > MAX_REQUEST_BYTES) throw new IOException("IPC request exceeds size limit");
+        return bytes.size() == 0 ? null : bytes.toString(StandardCharsets.UTF_8);
+    }
+
+    private String process(String request) {
+        if (request == null || request.isBlank() || request.length() > MAX_REQUEST_BYTES) {
+            return "{\"ok\":false,\"message\":\"empty or oversized request\"}";
+        }
+        try {
+            return handler.apply(request);
+        } catch (Throwable error) {
+            String message = error.getMessage() == null ? error.toString() : error.getMessage();
+            return "{\"ok\":false,\"message\":\"" + escapeJson(message) + "\"}";
+        }
+    }
+
+    private static String escapeJson(String value) {
+        return value.replace("\\", "\\\\").replace("\"", "\\\"")
+                .replace("\n", "\\n").replace("\r", "\\r");
+    }
+
+    private static boolean isWindows() {
+        return System.getProperty("os.name", "").toLowerCase().contains("win");
+    }
+
+    private static void sleepQuietly(long millis) {
+        try { Thread.sleep(millis); } catch (InterruptedException ignored) { Thread.currentThread().interrupt(); }
+    }
+
+    @Override
+    public void close() {
+        running.set(false);
+        WinNT.HANDLE pipe = activePipe;
+        if (pipe != null) Kernel32.INSTANCE.CloseHandle(pipe);
+        Thread worker = thread;
+        if (worker != null) worker.interrupt();
+        try { Files.deleteIfExists(UNIX_SOCKET); } catch (IOException ignored) { }
+    }
+}
