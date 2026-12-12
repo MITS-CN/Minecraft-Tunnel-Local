@@ -1,4 +1,7 @@
-plugins { id 'java' }
+plugins {
+    id 'java'
+    id 'maven-publish'
+}
 group = 'cn.mits'
 version = '1.1.0'
 
@@ -74,4 +77,15 @@ tasks.register('installPlugin', Copy) {
     dependsOn tasks.named('build')
     from(tasks.named('jar'))
     into new File(project.projectDir.parentFile, 'plugins')
+}
+
+publishing {
+    publications {
+        nekogateApi(MavenPublication) {
+            groupId = 'cn.mits'
+            artifactId = 'nekogate-api'
+            version = '1.6.0'
+            artifact tasks.named('apiJar')
+        }
+    }
 }
