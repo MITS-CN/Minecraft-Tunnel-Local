@@ -722,7 +722,7 @@ final class PlayerActivityPacketHandler extends PacketHandler {
             } else {
                 System.err.println("[NekoGate][HEAD-NAME] ViaVersion cancelled custom-name packet for entity " + entityId);
             }
-        } catch (Throwable error) {
+        } catch (RuntimeException error) {
             System.err.println("[NekoGate][HEAD-NAME] Failed to inject custom name for entity "
                     + entityId + " (" + username + "): " + error);
         }
