@@ -181,6 +181,8 @@ public final class ViaProxyChatPlugin extends ViaProxyPlugin {
         }
         try {
             JsonObject request = JsonParser.parseString(line).getAsJsonObject();
+            int protocolVersion = request.has("protocolVersion") ? request.get("protocolVersion").getAsInt() : 1;
+            if (protocolVersion != 1) return error("unsupported IPC protocol version: " + protocolVersion).toString();
             String action = required(request, "action");
             JsonObject response = switch (action) {
                 case "say" -> say(required(request, "message"));
