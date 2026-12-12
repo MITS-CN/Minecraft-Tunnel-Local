@@ -35,12 +35,12 @@ Minecraft 客户端
        v
    目标 Minecraft 服务器
 
-NekoProxy Rust  <---- 本机 JSON 控制通道 :25626 ----> ViaProxy 管理插件
+NekoProxy Rust  <---- 本机 IPC（Windows Named Pipe / Unix Domain Socket） ----> ViaProxy 管理插件
                                                    |
                                                    +---- SQLite 封禁数据库
 ```
 
-Rust 代理负责接入客户端、跟踪连接状态和统计流量；ViaProxy 负责协议转换及后端连接。ViaProxy 管理插件接收 Rust 控制台的 JSON 命令，直接管理 ViaProxy 玩家会话；消息包仍经 ViaVersion 转换。封禁数据由插件写入 SQLite，并在玩家登录时检查。
+Rust 代理负责接入客户端、跟踪连接状态和统计流量；ViaProxy 负责协议转换及后端连接。ViaProxy 管理插件通过本机 IPC 接收 Rust 控制台的 JSON 命令，直接管理 ViaProxy 玩家会话；Windows 使用 Named Pipe，Linux/macOS 使用 Unix Domain Socket。该 IPC 只承载管理/API 控制消息，Minecraft 客户端与 ViaProxy、ViaProxy 与后端之间的游戏数据仍走原有 TCP。消息包仍经 ViaVersion 转换。封禁数据由插件写入 SQLite，并在玩家登录时检查。
 
 ## 环境要求
 
@@ -137,7 +137,7 @@ cargo run --release -- --no-broadcast
 
 ## 控制台命令
 
-Rust 提供标准输入控制台，也会在本机开放一个 TCP 控制台（`127.0.0.1:25625`）。两种入口使用相同的命令处理逻辑。管理操作通过本机 JSON 控制通道转发给 ViaProxy 插件（`127.0.0.1:25626`），不需要连接后端 RCON。
+Rust 提供标准输入控制台，也会在本机开放一个 TCP 控制台（`127.0.0.1:25625`）。两种入口使用相同的命令处理逻辑。管理操作通过本机 IPC 转发给 ViaProxy 插件，不需要连接后端 RCON。
 
 | 命令 | 别名 | 用法与说明 |
 | --- | --- | --- |
@@ -232,8 +232,8 @@ logging.locations=true
 
 - 默认的 Minecraft 监听地址是 `0.0.0.0:25565`，这意味着代理会接受来自所有网络接口的连接。请通过防火墙控制可访问范围。
 - ViaProxy 的监听地址由 Rust 程序设置为本机回环地址，默认端口为 `25568`。
-- 聊天插件控制通道使用本机地址 `127.0.0.1:25626`，不应将其暴露到公网。
-- Rust TCP 管理控制台绑定在 `127.0.0.1:25625`，ViaProxy 插件控制通道绑定在 `127.0.0.1:25626`；两者都仅供本机访问，不应通过端口转发或其他方式暴露到不可信网络。控制通道没有独立身份验证，安全边界是回环地址。
+- NekoGate 与 ViaProxy 插件之间使用本机 IPC：Windows Named Pipe `\\\\.\\pipe\\nekogate-control`；Linux/macOS 使用系统临时目录中的 `nekogate-control.sock`。Unix socket 文件限制为当前用户读写，Windows 管道拒绝远程客户端。
+- Rust TCP 管理控制台仍绑定在 `127.0.0.1:25625`，仅供本机访问。NekoGate IPC 不监听 TCP 端口；请保持运行目录和临时目录的文件权限安全。
 - ViaProxy 启动参数当前使用 `--auth-method NONE`。请确认后端服务器的在线模式、身份验证和访问控制符合你的部署需求。
 
 ## 项目结构
