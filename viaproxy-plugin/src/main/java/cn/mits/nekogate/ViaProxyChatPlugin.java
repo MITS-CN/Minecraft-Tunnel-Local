@@ -7,12 +7,11 @@ import com.viaversion.viaversion.libs.gson.JsonParser;
 import com.viaversion.viaversion.api.Via;
 import com.viaversion.viaversion.api.connection.UserConnection;
 import com.viaversion.viaversion.api.protocol.packet.ClientboundPacketType;
+import com.viaversion.viaversion.api.protocol.Protocol;
+import com.viaversion.viaversion.api.protocol.packet.State;
 import com.viaversion.viaversion.api.protocol.packet.VersionedPacketTransformer;
 import com.viaversion.viaversion.api.protocol.version.ProtocolVersion;
 import com.viaversion.viaversion.api.type.Types;
-import com.viaversion.viaversion.protocols.v1_21_9to1_21_11.packet.ClientboundPackets1_21_11;
-import com.viaversion.viaversion.protocols.v1_19_3to1_19_4.packet.ClientboundPackets1_19_4;
-import com.viaversion.viaversion.protocols.v26_2to26_3.packet.ClientboundPackets26_3;
 import io.netty.channel.Channel;
 import net.raphimc.netminecraft.constants.ConnectionState;
 import net.raphimc.viaproxy.ViaProxy;
@@ -599,7 +598,7 @@ public final class ViaProxyChatPlugin extends ViaProxyPlugin {
             var targetPacketType = transformed.getPacketType();
             int targetPacketId = transformed.getId();
             NekoGateDiagnosticLogger diagnostics = this.diagnosticLogger;
-            if (diagnostics != null && viaClientProtocol.equals(ProtocolVersion.v1_20)) {
+            if (diagnostics != null) {
                 diagnostics.info("packet_injection.chat_target", Map.of(
                         "player", String.valueOf(connection.getGameProfile() == null ? null : connection.getGameProfile().getName()),
                         "proxyClientProtocol", Integer.toString(proxyClientProtocol),
@@ -609,8 +608,7 @@ public final class ViaProxyChatPlugin extends ViaProxyPlugin {
                         "sourcePacketId", Integer.toString(injection.systemChat().getId()),
                         "targetPacket", targetPacketType == null ? "<raw>" : targetPacketType.getName(),
                         "targetPacketClass", targetPacketType == null ? "<raw>" : targetPacketType.getClass().getName(),
-                        "targetPacketId", Integer.toString(targetPacketId),
-                        "expectedPacketId", Integer.toString(ClientboundPackets1_19_4.SYSTEM_CHAT.getId())));
+                        "targetPacketId", Integer.toString(targetPacketId)));
             }
 
             if (proxyClientProtocol != viaClientProtocol.getVersion()) {
@@ -627,20 +625,17 @@ public final class ViaProxyChatPlugin extends ViaProxyPlugin {
                 return false;
             }
 
-            if (viaClientProtocol.equals(ProtocolVersion.v1_20)
-                    && targetPacketId != ClientboundPackets1_19_4.SYSTEM_CHAT.getId()) {
+            if (targetPacketType != null && !"SYSTEM_CHAT".equals(targetPacketType.getName())) {
                 IllegalStateException mismatch = new IllegalStateException(
-                        "Expected 1.20/1.20.1 SYSTEM_CHAT packet id "
-                                + ClientboundPackets1_19_4.SYSTEM_CHAT.getId()
-                                + " but ViaVersion produced " + targetPacketId);
+                        "Expected SYSTEM_CHAT after ViaVersion transformation but produced "
+                                + targetPacketType.getName() + " (id=" + targetPacketId + ")");
                 if (diagnostics != null) diagnostics.error("packet_injection.chat_target_mismatch", Map.of(
                         "player", String.valueOf(connection.getGameProfile() == null ? null : connection.getGameProfile().getName()),
                         "clientProtocol", viaClientProtocol.getName(),
                         "serverProtocol", String.valueOf(connection.getServerVersion()),
                         "sourcePacket", injection.systemChat().getName(),
-                        "targetPacket", targetPacketType == null ? "<raw>" : targetPacketType.getName(),
-                        "targetPacketId", Integer.toString(targetPacketId),
-                        "expectedPacketId", Integer.toString(ClientboundPackets1_19_4.SYSTEM_CHAT.getId())), mismatch);
+                        "targetPacket", targetPacketType.getName(),
+                        "targetPacketId", Integer.toString(targetPacketId)), mismatch);
                 return false;
             }
 
@@ -668,33 +663,47 @@ public final class ViaProxyChatPlugin extends ViaProxyPlugin {
         return this.packetInjections.computeIfAbsent(serverVersion, this::createClientboundPacketInjection);
     }
 
-    @SuppressWarnings("unchecked")
+    @SuppressWarnings({"unchecked", "rawtypes"})
     private ClientboundPacketInjection createClientboundPacketInjection(ProtocolVersion serverVersion) {
-        if (serverVersion.equals(ProtocolVersion.v1_21_11)) {
-            VersionedPacketTransformer<ClientboundPacketType, ?> transformer =
-                    (VersionedPacketTransformer<ClientboundPacketType, ?>) (VersionedPacketTransformer<?, ?>)
-                            Via.getManager().getProtocolManager().createPacketTransformer(
-                                    serverVersion, ClientboundPackets1_21_11.class, null);
-            return new ClientboundPacketInjection(transformer,
-                    ClientboundPackets1_21_11.SYSTEM_CHAT,
-                    ClientboundPackets1_21_11.SET_TITLES_ANIMATION,
-                    ClientboundPackets1_21_11.SET_TITLE_TEXT,
-                    ClientboundPackets1_21_11.SET_SUBTITLE_TEXT);
-        }
-        if (serverVersion.equals(ProtocolVersion.v26_3)) {
-            VersionedPacketTransformer<ClientboundPacketType, ?> transformer =
-                    (VersionedPacketTransformer<ClientboundPacketType, ?>) (VersionedPacketTransformer<?, ?>)
-                            Via.getManager().getProtocolManager().createPacketTransformer(
-                                    serverVersion, ClientboundPackets26_3.class, null);
-            return new ClientboundPacketInjection(transformer,
-                    ClientboundPackets26_3.SYSTEM_CHAT,
-                    ClientboundPackets26_3.SET_TITLES_ANIMATION,
-                    ClientboundPackets26_3.SET_TITLE_TEXT,
-                    ClientboundPackets26_3.SET_SUBTITLE_TEXT);
-        }
-        throw new IllegalStateException("Unsupported backend protocol version for packet injection: " + serverVersion);
-    }
+        var protocolManager = Via.getManager().getProtocolManager();
 
+        // Find the protocol registration whose input side is this backend version.
+        // Its unmapped packet types are the packet types expected by the transformer.
+        Protocol<?, ?, ?, ?> sourceProtocol = protocolManager.getProtocols().stream()
+                .filter(protocol -> serverVersion.equals(protocol.getServerVersion()))
+                .filter(protocol -> protocol.getPacketTypesProvider()
+                        .unmappedClientboundType(State.PLAY, "SYSTEM_CHAT") != null)
+                .findFirst()
+                .orElseThrow(() -> new IllegalStateException(
+                        "ViaVersion has no registered PLAY packet types for backend protocol " + serverVersion));
+
+        var packetTypes = sourceProtocol.getPacketTypesProvider();
+        ClientboundPacketType systemChat = packetTypes.unmappedClientboundType(State.PLAY, "SYSTEM_CHAT");
+        ClientboundPacketType titleAnimation = packetTypes.unmappedClientboundType(State.PLAY, "SET_TITLES_ANIMATION");
+        ClientboundPacketType titleText = packetTypes.unmappedClientboundType(State.PLAY, "SET_TITLE_TEXT");
+        ClientboundPacketType subtitleText = packetTypes.unmappedClientboundType(State.PLAY, "SET_SUBTITLE_TEXT");
+
+        if (titleAnimation == null || titleText == null || subtitleText == null) {
+            throw new IllegalStateException("Backend protocol " + serverVersion
+                    + " does not expose the packet types required for NekoGate title injection");
+        }
+
+        Class<?> packetEnumClass = systemChat instanceof Enum<?> packetEnum
+                ? packetEnum.getDeclaringClass() : systemChat.getClass();
+        if (!ClientboundPacketType.class.isAssignableFrom(packetEnumClass)) {
+            throw new IllegalStateException("ViaVersion returned a non-enum packet type class for backend protocol "
+                    + serverVersion + ": " + packetEnumClass.getName());
+        }
+        Class<? extends ClientboundPacketType> packetTypesClass =
+                (Class<? extends ClientboundPacketType>) packetEnumClass;
+        VersionedPacketTransformer<ClientboundPacketType, ?> transformer =
+                (VersionedPacketTransformer<ClientboundPacketType, ?>) (VersionedPacketTransformer<?, ?>)
+                        protocolManager.createPacketTransformer(serverVersion, packetTypesClass, null);
+
+        return new ClientboundPacketInjection(transformer, systemChat,
+                titleAnimation, titleText, subtitleText);
+    }
+    
     private record ClientboundPacketInjection(
             VersionedPacketTransformer<ClientboundPacketType, ?> transformer,
             ClientboundPacketType systemChat,
