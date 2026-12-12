@@ -51,7 +51,7 @@ final class NekoGateExtensionLoader implements AutoCloseable {
                             java.util.Map.of("extension", extension.getClass().getName()), error);
                 }
             }
-        } catch (Throwable error) {
+        } catch (Exception | LinkageError | ServiceConfigurationError error) {
             if (this.diagnostics != null) this.diagnostics.error("extension.discovery_failed",
                     java.util.Map.of("directory", directory.toAbsolutePath()), error);
         }
