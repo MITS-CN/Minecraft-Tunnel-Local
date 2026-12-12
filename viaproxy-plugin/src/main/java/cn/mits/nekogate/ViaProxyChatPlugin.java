@@ -471,8 +471,8 @@ public final class ViaProxyChatPlugin extends ViaProxyPlugin {
                     }
                 } catch (SQLException e) {
                     System.err.println("[NekoGate] Ban lookup failed: " + e);
-                } catch (Throwable ignored) {
-                    // A kick closes the connection and may throw ViaProxy's close signal.
+                } catch (RuntimeException ignored) {
+                    // ViaProxy may signal a normal connection close with a runtime exception.
                 }
             }
             this.rejectedSessions.removeIf(key -> ViaProxy.getConnectedClients().stream()
