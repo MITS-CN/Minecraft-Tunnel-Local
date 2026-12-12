@@ -110,9 +110,13 @@ final class NekoGateIpcServer implements AutoCloseable {
                 System.out.println("[NekoGate] IPC listening on " + UNIX_SOCKET);
                 while (running.get()) {
                     SocketChannel client = server.accept();
+                    ScheduledFuture<?> deadline = deadlines.schedule(() -> {
+                        try { client.close(); } catch (IOException ignored) { }
+                    }, REQUEST_TIMEOUT_SECONDS, TimeUnit.SECONDS);
                     try {
-                        clients.execute(() -> handleUnixClient(client));
+                        clients.execute(() -> handleUnixClient(client, deadline));
                     } catch (RejectedExecutionException overloaded) {
+                        deadline.cancel(false);
                         try { client.close(); } catch (IOException ignored) { }
                         System.err.println("[NekoGate] IPC client rejected: worker pool is full");
                     }
@@ -126,10 +130,7 @@ final class NekoGateIpcServer implements AutoCloseable {
         }
     }
 
-    private void handleUnixClient(SocketChannel client) {
-        ScheduledFuture<?> deadline = deadlines.schedule(() -> {
-            try { client.close(); } catch (IOException ignored) { }
-        }, REQUEST_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+    private void handleUnixClient(SocketChannel client, ScheduledFuture<?> deadline) {
         try (client;
              BufferedReader reader = new BufferedReader(new InputStreamReader(
                      Channels.newInputStream(client), StandardCharsets.UTF_8));
@@ -165,10 +166,13 @@ final class NekoGateIpcServer implements AutoCloseable {
                 boolean connected = Kernel32.INSTANCE.ConnectNamedPipe(pipe, null)
                         || Kernel32.INSTANCE.GetLastError() == WinError.ERROR_PIPE_CONNECTED;
                 if (connected && running.get()) {
+                    ScheduledFuture<?> deadline = deadlines.schedule(() -> closeWindowsPipe(pipe),
+                            REQUEST_TIMEOUT_SECONDS, TimeUnit.SECONDS);
                     try {
-                        clients.execute(() -> handleWindowsClient(pipe));
+                        clients.execute(() -> handleWindowsClient(pipe, deadline));
                         activePipe = null;
                     } catch (RejectedExecutionException overloaded) {
+                        deadline.cancel(false);
                         closeWindowsPipe(pipe);
                         activePipe = null;
                         System.err.println("[NekoGate] IPC client rejected: worker pool is full");
@@ -185,9 +189,7 @@ final class NekoGateIpcServer implements AutoCloseable {
         }
     }
 
-    private void handleWindowsClient(WinNT.HANDLE pipe) {
-        ScheduledFuture<?> deadline = deadlines.schedule(() -> closeWindowsPipe(pipe),
-                REQUEST_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+    private void handleWindowsClient(WinNT.HANDLE pipe, ScheduledFuture<?> deadline) {
         try {
             String request = readWindowsLine(pipe);
             byte[] response = (process(request) + "\n").getBytes(StandardCharsets.UTF_8);
