@@ -1,7 +1,8 @@
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
 use std::path::Path;
-use interprocess::local_socket::{prelude::*, ConnectOptions, GenericFilePath};
+use interprocess::{local_socket::{prelude::*, ConnectOptions, GenericFilePath}, ConnectWaitMode};
+use std::time::Duration;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
@@ -18,15 +19,27 @@ fn send_control(request: serde_json::Value) -> Result<serde_json::Value, String>
     let name = socket_path.to_fs_name::<GenericFilePath>()
         .map_err(|e| format!("invalid NekoGate IPC socket path: {e}"))?;
 
-    let mut stream = ConnectOptions::new().name(name).connect_sync()
-        .map_err(|e| format!("cannot connect to NekoGate IPC endpoint: {e}"))?;
+    const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
+    const IO_TIMEOUT: Duration = Duration::from_secs(5);
+    let mut stream = ConnectOptions::new()
+        .name(name)
+        .wait_mode(ConnectWaitMode::Timeout(CONNECT_TIMEOUT))
+        .connect_sync()
+        .map_err(|e| format!("cannot connect to NekoGate IPC endpoint within 3s: {e}"))?;
+    stream.set_recv_timeout(Some(IO_TIMEOUT))
+        .map_err(|e| format!("configure NekoGate IPC read timeout failed: {e}"))?;
+    stream.set_send_timeout(Some(IO_TIMEOUT))
+        .map_err(|e| format!("configure NekoGate IPC write timeout failed: {e}"))?;
     serde_json::to_writer(&mut stream, &request)
         .map_err(|e| format!("encode request failed: {e}"))?;
     stream.write_all(b"\n").map_err(|e| format!("send request failed: {e}"))?;
 
     let mut response = String::new();
-    BufReader::new(stream).read_line(&mut response)
-        .map_err(|e| format!("read NekoGate IPC response failed: {e}"))?;
+    BufReader::new(stream).take(65_537).read_line(&mut response)
+        .map_err(|e| format!("read NekoGate IPC response failed (5s timeout): {e}"))?;
+    if response.len() > 65_536 {
+        return Err("NekoGate IPC response exceeds 65536 bytes".to_string());
+    }
     if response.trim().is_empty() {
         return Err("NekoGate IPC returned an empty response".to_string());
     }
