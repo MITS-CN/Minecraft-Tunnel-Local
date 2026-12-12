@@ -47,7 +47,10 @@ fn parse_args() -> Args {
     let args: Vec<String> = std::env::args().collect();
     let mut a = Args {
         listen: DEFAULT_LISTEN.to_string(),
-        game_listen: None,
+        // Login-Hall /ng start transfers clients to the dedicated game entry.
+        // Keep it enabled by default so a normal NekoProxy launch cannot hand
+        // clients an address where no listener exists.
+        game_listen: Some("0.0.0.0:25566".to_string()),
         target: None,
         motd: DEFAULT_MOTD.to_string(),
         lan_ip: None,
@@ -105,6 +108,15 @@ fn main() {
             return;
         }
     };
+
+    // A wildcard address is valid for binding/listening, but never as an
+    // outbound backend destination. It commonly causes Connection refused
+    // when the player follows a Login-Hall /ng start transfer.
+    if target.starts_with("0.0.0.0:") || target == "0.0.0.0"
+        || target.starts_with("[::]:") || target == "[::]" || target == "::" {
+        eprintln!("[NekoProxy] --target 是后端连接地址，不能使用 0.0.0.0 或 :: 通配监听地址。请填写真实后端地址，例如 127.0.0.1:25565；游戏转移入口由 --game-listen 监听。");
+        return;
+    }
 
     let runtime_dir = resolve_runtime_directory();
     if let Err(error) = std::env::set_current_dir(&runtime_dir) {
