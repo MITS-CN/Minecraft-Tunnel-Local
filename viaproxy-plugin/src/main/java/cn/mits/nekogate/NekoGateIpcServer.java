@@ -132,7 +132,7 @@ final class NekoGateIpcServer implements AutoCloseable {
             IntByReference read = new IntByReference();
             if (!Kernel32.INSTANCE.ReadFile(pipe, buffer, buffer.length, read, null)) {
                 int error = Kernel32.INSTANCE.GetLastError();
-                if (error == WinBase.ERROR_BROKEN_PIPE) break;
+                if (error == WinError.ERROR_BROKEN_PIPE) break;
                 throw new IOException("ReadFile failed: " + error);
             }
             if (read.getValue() == 0) break;
