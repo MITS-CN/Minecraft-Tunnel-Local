@@ -96,6 +96,17 @@ fn resolve_runtime_directory() -> PathBuf {
     current
 }
 
+fn is_unspecified_target_host(host: &str) -> bool {
+    matches!(
+        host.trim()
+            .trim_start_matches('[')
+            .trim_end_matches(']')
+            .to_ascii_lowercase()
+            .as_str(),
+        "0.0.0.0" | "::"
+    )
+}
+
 fn main() {
     let a = parse_args();
     let target = match a.target.as_deref() {
@@ -145,6 +156,13 @@ fn main() {
 
     let (l_host, l_port) = util::split_host_port(&a.listen, 25565);
     let (t_host, t_port) = util::split_host_port(target, 25565);
+    if is_unspecified_target_host(&t_host) {
+        eprintln!(
+            "[NekoProxy] 无效的后端目标地址 {}：0.0.0.0 / :: 是监听用通配地址，不能作为 --target。请填写后端可连接的 IP 或域名。",
+            target
+        );
+        return;
+    }
 
     logger.info(&format!(
         "{} 时间={} Rust={} 日志级别={}",
@@ -341,7 +359,8 @@ fn main() {
         logger.info(&format!("Login-Hall 双入口已启用：大厅 {}:{}；正式游戏 {}", l_host, l_port, game_listen));
         listeners.push(game_listener);
     } else {
-        logger.info(&format!("单入口模式：{}:{}（未启用 Login-Hall）", l_host, l_port));
+        logger.info(&format!("单入口模式：{}:{}（未启用 --game-listen）", l_host, l_port));
+        logger.warn("若安装了 Login-Hall，/ng start 需要额外的游戏入口；请启用 --game-listen，并将 lobby.properties 的 entry.game-port 设为相同端口。");
     }
     logger.info(&util::pick_text(&logger.texts().ready_msgs));
 
@@ -402,4 +421,23 @@ fn main() {
     logger.info("正在关闭 ViaProxy...");
     viaproxy::stop_viaproxy(viaproxy_child, logger.clone());
     logger.info("代理已完全关闭");
+}
+
+#[cfg(test)]
+mod transfer_configuration_tests {
+    use super::is_unspecified_target_host;
+
+    #[test]
+    fn rejects_wildcard_bind_addresses_as_backend_targets() {
+        assert!(is_unspecified_target_host("0.0.0.0"));
+        assert!(is_unspecified_target_host("::"));
+        assert!(is_unspecified_target_host("[::]"));
+    }
+
+    #[test]
+    fn accepts_loopback_and_domain_backend_targets() {
+        assert!(!is_unspecified_target_host("127.0.0.1"));
+        assert!(!is_unspecified_target_host("localhost"));
+        assert!(!is_unspecified_target_host("backend.example.net"));
+    }
 }
