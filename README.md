@@ -232,7 +232,7 @@ logging.locations=true
 
 - 默认的 Minecraft 监听地址是 `0.0.0.0:25565`，这意味着代理会接受来自所有网络接口的连接。请通过防火墙控制可访问范围。
 - ViaProxy 的监听地址由 Rust 程序设置为本机回环地址，默认端口为 `25568`。
-- NekoGate 与 ViaProxy 插件之间使用本机 IPC：Windows Named Pipe `\\\\.\\pipe\\nekogate-control`；Linux/macOS 使用系统临时目录中的 `nekogate-control.sock`。Unix socket 文件限制为当前用户读写，Windows 管道拒绝远程客户端。
+- NekoGate 与 ViaProxy 插件之间使用本机 IPC：Windows Named Pipe `\\\\.\\pipe\\nekogate-control`；Linux/macOS 使用运行目录 `plugins/NekoGate/nekogate-control.sock`。Unix socket 文件限制为当前用户读写，Windows 管道拒绝远程客户端。
 - Rust TCP 管理控制台仍绑定在 `127.0.0.1:25625`，仅供本机访问。NekoGate IPC 不监听 TCP 端口；请保持运行目录和临时目录的文件权限安全。
 - ViaProxy 启动参数当前使用 `--auth-method NONE`。请确认后端服务器的在线模式、身份验证和访问控制符合你的部署需求。
 
