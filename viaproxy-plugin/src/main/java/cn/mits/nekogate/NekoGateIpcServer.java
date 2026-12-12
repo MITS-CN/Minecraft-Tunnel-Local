@@ -1,5 +1,6 @@
 package cn.mits.nekogate;
 
+import com.viaversion.viaversion.libs.gson.JsonObject;
 import com.sun.jna.platform.win32.Kernel32;
 import com.sun.jna.platform.win32.WinBase;
 import com.sun.jna.platform.win32.WinNT;
@@ -73,7 +74,7 @@ final class NekoGateIpcServer implements AutoCloseable {
                                  Channels.newInputStream(client), StandardCharsets.UTF_8));
                          BufferedWriter writer = new BufferedWriter(new OutputStreamWriter(
                                  Channels.newOutputStream(client), StandardCharsets.UTF_8))) {
-                        String request = reader.readLine();
+                        String request = readLineLimited(reader);
                         writer.write(process(request));
                         writer.newLine();
                         writer.flush();
@@ -147,21 +148,32 @@ final class NekoGateIpcServer implements AutoCloseable {
         return bytes.size() == 0 ? null : bytes.toString(StandardCharsets.UTF_8);
     }
 
+    private static String readLineLimited(BufferedReader reader) throws IOException {
+        StringBuilder line = new StringBuilder();
+        int value;
+        while ((value = reader.read()) != -1) {
+            if (value == '\\n') return line.toString();
+            if (value != '\\r') line.append((char) value);
+            if (line.length() > MAX_REQUEST_BYTES) throw new IOException("IPC request exceeds size limit");
+        }
+        return line.length() == 0 ? null : line.toString();
+    }
+
     private String process(String request) {
         if (request == null || request.isBlank() || request.length() > MAX_REQUEST_BYTES) {
-            return "{\"ok\":false,\"message\":\"empty or oversized request\"}";
+            JsonObject response = new JsonObject();
+            response.addProperty("ok", false);
+            response.addProperty("message", "empty or oversized request");
+            return response.toString();
         }
         try {
             return handler.apply(request);
         } catch (Throwable error) {
-            String message = error.getMessage() == null ? error.toString() : error.getMessage();
-            return "{\"ok\":false,\"message\":\"" + escapeJson(message) + "\"}";
+            JsonObject response = new JsonObject();
+            response.addProperty("ok", false);
+            response.addProperty("message", error.getMessage() == null ? error.toString() : error.getMessage());
+            return response.toString();
         }
-    }
-
-    private static String escapeJson(String value) {
-        return value.replace("\\", "\\\\").replace("\"", "\\\"")
-                .replace("\n", "\\n").replace("\r", "\\r");
     }
 
     private static boolean isWindows() {
