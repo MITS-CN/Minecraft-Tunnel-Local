@@ -82,7 +82,7 @@ pub fn handle_client(
     }
 
     let total = TOTAL_CONNECTIONS.fetch_add(1, Ordering::Relaxed) + 1;
-    let active = ACTIVE_CONNECTIONS.fetch_add(1, Ordering::Relaxed) + 1;
+    let active = ACTIVE_CONNECTIONS.load(Ordering::Relaxed);
     let conn_id = format!("#{}", total);
     let start_ts = SystemTime::now();
 
