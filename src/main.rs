@@ -3,6 +3,7 @@ mod lan;
 mod logger;
 mod mc;
 mod proxy;
+mod protocol;
 mod traffic;
 mod util;
 mod viaproxy;
