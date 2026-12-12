@@ -1,4 +1,9 @@
-plugins { id 'java' }
+import org.gradle.api.publish.maven.MavenPublication
+
+plugins {
+    id 'java'
+    id 'maven-publish'
+}
 group = 'cn.mits'
 version = '1.1.0'
 
@@ -9,9 +14,23 @@ repositories {
 }
 
 def commandApiJar = providers.gradleProperty('commandApiJar')
-        .getOrElse('../../ViaProxy-CommandAPI/build/libs/ViaProxy-CommandAPI-0.1.0-SNAPSHOT.jar')
+        .getOrElse('../ViaProxy-CommandAPI/build/libs/ViaProxy-CommandAPI-0.1.0-SNAPSHOT.jar')
+
+def commandApiFile = file(commandApiJar)
+
+sourceSets {
+    // Compile the public extension API independently so it can be published
+    // without requiring the optional CommandAPI plugin JAR.
+    api {
+        java {
+            srcDir 'src/main/java'
+            include 'cn/mits/nekogate/api/**'
+        }
+    }
+}
 
 dependencies {
+    apiCompileOnly('net.raphimc:ViaProxy:3.5.0') { transitive = false }
     // ViaProxy supplies the runtime API; it must not be bundled into the plugin.
     compileOnly('net.raphimc:ViaProxy:3.5.0') { transitive = false }
     // Loaded by ViaProxy as a declared plugin dependency; do not shade it into NekoGate.
@@ -21,6 +40,21 @@ dependencies {
     implementation('org.bouncycastle:bcprov-jdk18on:1.81')
     // Native Windows named-pipe transport for the local IPC control channel.
     implementation('net.java.dev.jna:jna-platform:5.18.1')
+    testImplementation('org.junit.jupiter:junit-jupiter:5.11.4')
+    testRuntimeOnly('org.junit.platform:junit-platform-launcher:1.11.4')
+    testImplementation('net.raphimc:ViaProxy:3.5.0') { transitive = false }
+}
+
+tasks.test {
+    useJUnitPlatform()
+}
+
+tasks.named('compileJava') {
+    doFirst {
+        if (!commandApiFile.isFile()) {
+            throw new GradleException("Missing ViaProxy-CommandAPI compile-time JAR: ${commandApiFile.absolutePath}. Clone XD1137/ViaProxy-CommandAPI (main), run 'gradle -p ../ViaProxy-CommandAPI clean build', then install its JAR in ./plugins.")
+        }
+    }
 }
 
 tasks.withType(JavaCompile).configureEach {
@@ -47,9 +81,8 @@ jar {
 
 tasks.register('apiJar', Jar) {
     archiveBaseName = 'nekogate-api'
-    archiveVersion = project.version
-    from sourceSets.main.output
-    include 'cn/mits/nekogate/api/**'
+    archiveVersion = '1.6.0'
+    from sourceSets.api.output
 }
 
 tasks.named('build') {
@@ -62,4 +95,15 @@ tasks.register('installPlugin', Copy) {
     dependsOn tasks.named('build')
     from(tasks.named('jar'))
     into new File(project.projectDir.parentFile, 'plugins')
+}
+
+publishing {
+    publications {
+        nekogateApi(MavenPublication) {
+            groupId = 'cn.mits'
+            artifactId = 'nekogate-api'
+            version = '1.6.0'
+            artifact tasks.named('apiJar')
+        }
+    }
 }

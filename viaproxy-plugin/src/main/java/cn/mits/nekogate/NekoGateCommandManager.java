@@ -163,7 +163,7 @@ final class NekoGateCommandManager implements NekoGateAPI.CommandRegistry {
         try {
             registration.executor().execute(new Context(player, List.copyOf(tokens.subList(1, tokens.size())),
                     input, safeReply));
-        } catch (Throwable error) {
+        } catch (Exception | LinkageError error) {
             System.err.println("[NekoGate] Extension command failed (" + commandName + "): " + error);
             safeReply.accept("§cAn error occurred while executing this command.");
         }

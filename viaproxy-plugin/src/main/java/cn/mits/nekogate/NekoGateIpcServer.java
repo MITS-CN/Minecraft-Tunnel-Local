@@ -1,10 +1,20 @@
 package cn.mits.nekogate;
 
 import com.viaversion.viaversion.libs.gson.JsonObject;
+import com.sun.jna.Native;
+import com.sun.jna.Pointer;
+import com.sun.jna.WString;
+import com.sun.jna.ptr.PointerByReference;
+import com.sun.jna.win32.StdCallLibrary;
+import com.sun.jna.win32.W32APIOptions;
+import com.sun.jna.platform.win32.Advapi32;
+import com.sun.jna.platform.win32.Advapi32Util;
 import com.sun.jna.platform.win32.Kernel32;
+import com.sun.jna.platform.win32.Kernel32Util;
 import com.sun.jna.platform.win32.WinBase;
 import com.sun.jna.platform.win32.WinNT;
 import com.sun.jna.platform.win32.WinError;
+import com.sun.jna.platform.win32.WinDef;
 import com.sun.jna.ptr.IntByReference;
 
 import java.io.BufferedReader;
@@ -21,11 +31,18 @@ import java.nio.channels.SocketChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.Set;
 import java.nio.file.attribute.PosixFilePermission;
+import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Function;
 
 /**
@@ -37,7 +54,31 @@ final class NekoGateIpcServer implements AutoCloseable {
     static final String WINDOWS_PIPE = "\\\\.\\pipe\\nekogate-control";
     static final Path UNIX_SOCKET = Path.of("plugins", "NekoGate", "nekogate-control.sock").toAbsolutePath().normalize();
 
+    private interface SddlApi extends StdCallLibrary {
+        SddlApi INSTANCE = Native.load("Advapi32", SddlApi.class, W32APIOptions.UNICODE_OPTIONS);
+
+        boolean ConvertStringSecurityDescriptorToSecurityDescriptor(
+                WString stringSecurityDescriptor,
+                int stringSDRevision,
+                PointerByReference securityDescriptor,
+                IntByReference securityDescriptorSize);
+    }
+
     private static final int MAX_REQUEST_BYTES = 65_536;
+    private static final int MAX_PIPE_INSTANCES = 16;
+    private static final long REQUEST_TIMEOUT_SECONDS = 5;
+    private final ThreadPoolExecutor clients = new ThreadPoolExecutor(4, 4, 0L, TimeUnit.MILLISECONDS,
+            new ArrayBlockingQueue<>(32), task -> {
+                Thread worker = new Thread(task, "nekogate-ipc-client");
+                worker.setDaemon(true);
+                return worker;
+            }, new ThreadPoolExecutor.AbortPolicy());
+    private final ScheduledExecutorService deadlines = Executors.newSingleThreadScheduledExecutor(task -> {
+        Thread worker = new Thread(task, "nekogate-ipc-deadlines");
+        worker.setDaemon(true);
+        return worker;
+    });
+    private final Set<WinNT.HANDLE> openPipes = ConcurrentHashMap.newKeySet();
     private final AtomicBoolean running = new AtomicBoolean();
     private final CountDownLatch ready = new CountDownLatch(1);
     private final Function<String, String> handler;
@@ -88,17 +129,16 @@ final class NekoGateIpcServer implements AutoCloseable {
                 catch (UnsupportedOperationException ignored) { }
                 System.out.println("[NekoGate] IPC listening on " + UNIX_SOCKET);
                 while (running.get()) {
-                    try (SocketChannel client = server.accept();
-                         BufferedReader reader = new BufferedReader(new InputStreamReader(
-                                 Channels.newInputStream(client), StandardCharsets.UTF_8));
-                         BufferedWriter writer = new BufferedWriter(new OutputStreamWriter(
-                                 Channels.newOutputStream(client), StandardCharsets.UTF_8))) {
-                        String request = readLineLimited(reader);
-                        writer.write(process(request));
-                        writer.newLine();
-                        writer.flush();
-                    } catch (IOException error) {
-                        if (running.get()) System.err.println("[NekoGate] IPC request failed: " + error);
+                    SocketChannel client = server.accept();
+                    ScheduledFuture<?> deadline = deadlines.schedule(() -> {
+                        try { client.close(); } catch (IOException ignored) { }
+                    }, REQUEST_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+                    try {
+                        clients.execute(() -> handleUnixClient(client, deadline));
+                    } catch (RejectedExecutionException overloaded) {
+                        deadline.cancel(false);
+                        try { client.close(); } catch (IOException ignored) { }
+                        System.err.println("[NekoGate] IPC client rejected: worker pool is full");
                     }
                 }
             }
@@ -110,42 +150,145 @@ final class NekoGateIpcServer implements AutoCloseable {
         }
     }
 
+    private void handleUnixClient(SocketChannel client, ScheduledFuture<?> deadline) {
+        try (client;
+             BufferedReader reader = new BufferedReader(new InputStreamReader(
+                     Channels.newInputStream(client), StandardCharsets.UTF_8));
+             BufferedWriter writer = new BufferedWriter(new OutputStreamWriter(
+                     Channels.newOutputStream(client), StandardCharsets.UTF_8))) {
+            String request = readLineLimited(reader);
+            writer.write(process(request));
+            writer.newLine();
+            writer.flush();
+        } catch (IOException error) {
+            if (running.get()) System.err.println("[NekoGate] IPC request failed: " + error);
+        } finally {
+            deadline.cancel(false);
+        }
+    }
+
     private void runWindows() {
         while (running.get()) {
-            WinNT.HANDLE pipe = Kernel32.INSTANCE.CreateNamedPipe(
-                    WINDOWS_PIPE,
-                    WinBase.PIPE_ACCESS_DUPLEX,
-                    WinBase.PIPE_TYPE_BYTE | WinBase.PIPE_READMODE_BYTE | WinBase.PIPE_WAIT | WinBase.PIPE_REJECT_REMOTE_CLIENTS,
-                    1, MAX_REQUEST_BYTES, MAX_REQUEST_BYTES, 0, null);
+            WinNT.HANDLE pipe;
+            try {
+                pipe = createSecurePipe();
+            } catch (RuntimeException securityError) {
+                if (running.get()) System.err.println("[NekoGate] Cannot create a user-restricted IPC pipe: " + securityError);
+                sleepQuietly(500);
+                continue;
+            }
             if (pipe == null || WinBase.INVALID_HANDLE_VALUE.equals(pipe)) {
                 if (running.get()) System.err.println("[NekoGate] CreateNamedPipe failed: " + Kernel32.INSTANCE.GetLastError());
                 sleepQuietly(500);
                 continue;
             }
+            openPipes.add(pipe);
             activePipe = pipe;
             ready.countDown();
             try {
                 boolean connected = Kernel32.INSTANCE.ConnectNamedPipe(pipe, null)
                         || Kernel32.INSTANCE.GetLastError() == WinError.ERROR_PIPE_CONNECTED;
                 if (connected && running.get()) {
-                    String request = readWindowsLine(pipe);
-                    byte[] response = (process(request) + "\n").getBytes(StandardCharsets.UTF_8);
-                    IntByReference written = new IntByReference();
-                    if (!Kernel32.INSTANCE.WriteFile(pipe, response, response.length, written, null)
-                            || written.getValue() != response.length) {
-                        System.err.println("[NekoGate] Failed to write IPC response: " + Kernel32.INSTANCE.GetLastError());
+                    ScheduledFuture<?> deadline = deadlines.schedule(() -> closeWindowsPipe(pipe),
+                            REQUEST_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+                    try {
+                        clients.execute(() -> handleWindowsClient(pipe, deadline));
+                        activePipe = null;
+                    } catch (RejectedExecutionException overloaded) {
+                        deadline.cancel(false);
+                        closeWindowsPipe(pipe);
+                        activePipe = null;
+                        System.err.println("[NekoGate] IPC client rejected: worker pool is full");
                     }
-                }
-            } catch (IOException error) {
-                if (running.get()) System.err.println("[NekoGate] IPC named-pipe request failed: " + error);
-            } finally {
-                if (activePipe == pipe) {
+                } else {
+                    closeWindowsPipe(pipe);
                     activePipe = null;
-                    Kernel32.INSTANCE.DisconnectNamedPipe(pipe);
-                    Kernel32.INSTANCE.CloseHandle(pipe);
                 }
+            } catch (RuntimeException | LinkageError error) {
+                closeWindowsPipe(pipe);
+                activePipe = null;
+                if (running.get()) System.err.println("[NekoGate] IPC named-pipe accept failed: " + error);
             }
         }
+    }
+
+    /**
+     * Creates a protected DACL that grants full pipe access only to the SID
+     * running this NekoGate process. PIPE_REJECT_REMOTE_CLIENTS remains an
+     * additional remote-client barrier; the DACL protects against other local
+     * Windows accounts.
+     */
+    static String currentProcessUserSid() {
+        WinNT.HANDLEByReference tokenReference = new WinNT.HANDLEByReference();
+        if (!Advapi32.INSTANCE.OpenProcessToken(
+                Kernel32.INSTANCE.GetCurrentProcess(), WinNT.TOKEN_QUERY, tokenReference)) {
+            throw new IllegalStateException("OpenProcessToken failed: " + Kernel32.INSTANCE.GetLastError());
+        }
+
+        WinNT.HANDLE token = tokenReference.getValue();
+        if (token == null || WinBase.INVALID_HANDLE_VALUE.equals(token)) {
+            throw new IllegalStateException("OpenProcessToken returned an invalid access-token handle");
+        }
+        try {
+            return Advapi32Util.getTokenAccount(token).sidString;
+        } finally {
+            if (!Kernel32.INSTANCE.CloseHandle(token)) {
+                System.err.println("[NekoGate] Failed to close process access token: " + Kernel32.INSTANCE.GetLastError());
+            }
+        }
+    }
+
+    private static WinNT.HANDLE createSecurePipe() {
+        String currentUserSid = currentProcessUserSid();
+        String sddl = "D:P(A;;GA;;;" + currentUserSid + ")";
+        PointerByReference descriptor = new PointerByReference();
+        boolean converted = SddlApi.INSTANCE.ConvertStringSecurityDescriptorToSecurityDescriptor(
+                new WString(sddl), 1, descriptor, new IntByReference());
+        if (!converted || descriptor.getValue() == null) {
+            throw new IllegalStateException("ConvertStringSecurityDescriptorToSecurityDescriptor failed: "
+                    + Kernel32.INSTANCE.GetLastError());
+        }
+
+        try {
+            WinBase.SECURITY_ATTRIBUTES attributes = new WinBase.SECURITY_ATTRIBUTES();
+            attributes.dwLength = new WinDef.DWORD(attributes.size());
+            attributes.lpSecurityDescriptor = descriptor.getValue();
+            attributes.bInheritHandle = false;
+            attributes.write();
+
+            return Kernel32.INSTANCE.CreateNamedPipe(
+                    WINDOWS_PIPE,
+                    WinBase.PIPE_ACCESS_DUPLEX,
+                    WinBase.PIPE_TYPE_BYTE | WinBase.PIPE_READMODE_BYTE | WinBase.PIPE_WAIT
+                            | WinBase.PIPE_REJECT_REMOTE_CLIENTS,
+                    MAX_PIPE_INSTANCES, MAX_REQUEST_BYTES, MAX_REQUEST_BYTES, 0, attributes);
+        } finally {
+            Pointer allocatedDescriptor = descriptor.getValue();
+            if (allocatedDescriptor != null) Kernel32Util.freeLocalMemory(allocatedDescriptor);
+        }
+    }
+
+    private void handleWindowsClient(WinNT.HANDLE pipe, ScheduledFuture<?> deadline) {
+        try {
+            String request = readWindowsLine(pipe);
+            byte[] response = (process(request) + "\n").getBytes(StandardCharsets.UTF_8);
+            IntByReference written = new IntByReference();
+            if (!Kernel32.INSTANCE.WriteFile(pipe, response, response.length, written, null)
+                    || written.getValue() != response.length) {
+                System.err.println("[NekoGate] Failed to write IPC response: " + Kernel32.INSTANCE.GetLastError());
+            }
+        } catch (IOException error) {
+            if (running.get()) System.err.println("[NekoGate] IPC named-pipe request failed: " + error);
+        } finally {
+            deadline.cancel(false);
+            closeWindowsPipe(pipe);
+        }
+    }
+
+    private void closeWindowsPipe(WinNT.HANDLE pipe) {
+        if (pipe == null || !openPipes.remove(pipe)) return;
+        Kernel32.INSTANCE.DisconnectNamedPipe(pipe);
+        Kernel32.INSTANCE.CloseHandle(pipe);
     }
 
     private static String readWindowsLine(WinNT.HANDLE pipe) throws IOException {
@@ -188,7 +331,7 @@ final class NekoGateIpcServer implements AutoCloseable {
         }
         try {
             return handler.apply(request);
-        } catch (Throwable error) {
+        } catch (RuntimeException error) {
             JsonObject response = new JsonObject();
             response.addProperty("ok", false);
             response.addProperty("message", error.getMessage() == null ? error.toString() : error.getMessage());
@@ -210,10 +353,13 @@ final class NekoGateIpcServer implements AutoCloseable {
         WinNT.HANDLE pipe = activePipe;
         if (pipe != null) {
             activePipe = null;
-            Kernel32.INSTANCE.CloseHandle(pipe);
+            closeWindowsPipe(pipe);
         }
         ServerSocketChannel server = unixServer;
         if (server != null) try { server.close(); } catch (IOException ignored) { }
+        for (WinNT.HANDLE openPipe : openPipes.toArray(WinNT.HANDLE[]::new)) closeWindowsPipe(openPipe);
+        clients.shutdownNow();
+        deadlines.shutdownNow();
         Thread worker = thread;
         if (worker != null) worker.interrupt();
         try { Files.deleteIfExists(UNIX_SOCKET); } catch (IOException ignored) { }

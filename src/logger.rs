@@ -138,7 +138,7 @@ pub struct Logger {
 }
 
 impl Logger {
-    pub fn new(data_dir: &Path, log_file: &Path, min_level: u8) -> Self {
+    pub fn new(data_dir: &Path, log_file: &Path, min_level: u8) -> std::io::Result<Self> {
         let (level_names, keyword_faces) = load_faces(&data_dir.join("faces.json"));
         let texts = load_texts(&data_dir.join("texts.json"));
 
@@ -170,16 +170,16 @@ impl Logger {
                     let _ = output.flush();
                 }
             }
-        }).expect("无法启动异步日志线程");
+        })?;
 
-        Logger {
+        Ok(Logger {
             level_names,
             keyword_faces,
             texts,
             pool_idx: Mutex::new(HashMap::new()),
             log_tx,
             level: AtomicU8::new(min_level),
-        }
+        })
     }
 
     pub fn texts(&self) -> &TextsData {
@@ -236,7 +236,7 @@ impl Logger {
         if pool.is_empty() {
             return String::new();
         }
-        let mut idx = self.pool_idx.lock().unwrap();
+        let mut idx = self.pool_idx.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let i = idx.entry(key.to_string()).or_insert(0);
         let v = pool[*i % pool.len()].clone();
         *i += 1;

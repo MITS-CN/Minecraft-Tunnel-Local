@@ -3,6 +3,11 @@ $version = '9.1.0'
 $sha256 = 'a17ddd85a26b6a7f5ddb71ff8b05fc5104c0202c6e64782429790c933686c806'
 $root = Split-Path -Parent $PSScriptRoot
 
+$commandApiJar = Join-Path (Split-Path -Parent $root) 'ViaProxy-CommandAPI\\build\\libs\\ViaProxy-CommandAPI-0.1.0-SNAPSHOT.jar'
+if (-not (Test-Path -LiteralPath $commandApiJar -PathType Leaf)) {
+    throw "Missing ViaProxy-CommandAPI JAR: $commandApiJar. Clone XD1137/ViaProxy-CommandAPI (main), run 'gradle -p ..\\ViaProxy-CommandAPI clean build', then copy the JAR into .\\plugins."
+}
+
 # Prefer a Gradle installation already available on PATH.
 # Select one command explicitly: Get-Command may return both gradle.bat
 # and the extensionless Unix launcher from a Gradle distribution.

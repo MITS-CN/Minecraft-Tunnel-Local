@@ -3,6 +3,13 @@ set -eu
 VERSION=9.1.0
 SHA256=a17ddd85a26b6a7f5ddb71ff8b05fc5104c0202c6e64782429790c933686c806
 ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
+COMMAND_API_JAR="$(dirname "$ROOT")/ViaProxy-CommandAPI/build/libs/ViaProxy-CommandAPI-0.1.0-SNAPSHOT.jar"
+if [ ! -f "$COMMAND_API_JAR" ]; then
+  echo "Missing ViaProxy-CommandAPI JAR: $COMMAND_API_JAR" >&2
+  echo "Clone XD1137/ViaProxy-CommandAPI (main), run: gradle -p ../ViaProxy-CommandAPI clean build" >&2
+  echo "Then copy the generated JAR into ./plugins before starting NekoProxy." >&2
+  exit 1
+fi
 
 # Prefer a Gradle installation already available on PATH.
 if command -v gradle >/dev/null 2>&1; then

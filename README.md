@@ -40,49 +40,60 @@ NekoProxy Rust  <---- 本机 IPC（Windows Named Pipe / Unix Domain Socket） --
                                                    +---- SQLite 封禁数据库
 ```
 
-Rust 代理负责接入客户端、跟踪连接状态和统计流量；ViaProxy 负责协议转换及后端连接。ViaProxy 管理插件通过本机 IPC 接收 Rust 控制台的 JSON 命令，直接管理 ViaProxy 玩家会话；Windows 使用 Named Pipe，Linux/macOS 使用 Unix Domain Socket。该 IPC 只承载管理/API 控制消息，Minecraft 客户端与 ViaProxy、ViaProxy 与后端之间的游戏数据仍走原有 TCP。消息包仍经 ViaVersion 转换。封禁数据由插件写入 SQLite，并在玩家登录时检查。
+Rust 代理负责接入客户端、跟踪连接状态和统计流量；ViaProxy 负责协议转换及后端连接。Rust 接入层最多保留 256 条活动连接；每个代理工作线程的栈限制为 512 KiB；握手读取超时为 5 秒，登录后的空闲读取超时为 180 秒，阻塞写入超时为 30 秒。ViaProxy 管理插件通过本机 IPC 接收 Rust 控制台的 JSON 命令，直接管理 ViaProxy 玩家会话；Windows 使用 Named Pipe，Linux/macOS 使用 Unix Domain Socket。该 IPC 只承载管理/API 控制消息，Minecraft 客户端与 ViaProxy、ViaProxy 与后端之间的游戏数据仍走原有 TCP。消息包仍经 ViaVersion 转换。封禁数据由插件写入 SQLite，并在玩家登录时检查。
 
 ## 环境要求
 
 - **Rust 工具链**：安装稳定版 Rust（包含 Cargo）。
 - **Java**：基础 NekoProxy / NekoGate 功能需要 JDK 17 或更高版本。只有选择安装独立的 Login-Hall 大厅插件时，才需要 Java 25 或更高版本。
-- **ViaProxy**：首次启动会自动检查并下载 ViaProxy 官方最新成功构建（包含对应版本的 ViaVersion）；若无法联网，可手动将 `ViaProxy.jar` 放在项目根目录。
+- **ViaProxy**：必须自行准备 ViaProxy 3.5.0 JAR，命名为 `ViaProxy.jar` 并放在项目根目录。当前启动流程不会自动下载或更新 ViaProxy。
 - **Gradle 构建环境**：首次启动时，项目会调用 `scripts/build-viaproxy-plugin.ps1`（Windows）或 `scripts/build-viaproxy-plugin.sh`（Linux / macOS）自动构建 NekoGate 插件；构建脚本会自动下载 Gradle，无需预装。
 - **ViaProxy-CommandAPI**：NekoGate 运行时依赖独立的 `ViaProxy-CommandAPI` 插件。必须先构建并将 `ViaProxy-CommandAPI-0.1.0-SNAPSHOT.jar` 安装到 ViaProxy 的 `plugins/` 目录，再安装 NekoGate 插件。
-- **Python 3.7+（Linux / macOS）**：用于启动前执行 ViaProxy 官方更新检查；Windows 使用系统 PowerShell。
 
 ## 快速开始
 
 ### 1. 获取项目
 
 ```powershell
-git clone https://github.com/MITS-CN/SerVer-MInecraft-NEXT.git
-cd SerVer-MInecraft-NEXT
+git clone https://github.com/MITS-CN/Minecraft-Tunnel-Local.git
+cd Minecraft-Tunnel-Local
 ```
 
-### 2. ViaProxy 自动更新
+### 2. 准备 ViaProxy 与共享命令 API
 
-首次启动会自动下载官方最新成功构建。若服务器无法联网，可手动将 `ViaProxy.jar` 或 `ViaProxy-3.4.14.jar` 放在项目根目录。
+将 ViaProxy 3.5.0 JAR 放在项目根目录并命名为 `ViaProxy.jar`。NekoGate 还依赖独立的 ViaProxy-CommandAPI；在项目同级目录克隆并构建其 `main` 分支：
 
-### 3. 安装共享命令 API
+```sh
+git clone https://github.com/XD1137/ViaProxy-CommandAPI.git ../ViaProxy-CommandAPI
+gradle -p ../ViaProxy-CommandAPI clean build
+mkdir -p plugins
+cp ../ViaProxy-CommandAPI/build/libs/ViaProxy-CommandAPI-0.1.0-SNAPSHOT.jar plugins/
+```
 
-NekoGate 现在依赖独立的 ViaProxy-CommandAPI。首次启动前，在项目同级目录构建并安装：
+Windows PowerShell：
 
 ```powershell
 git clone https://github.com/XD1137/ViaProxy-CommandAPI.git ..\\ViaProxy-CommandAPI
-git -C ..\\ViaProxy-CommandAPI checkout feature/command-api-core
+gradle -p ..\\ViaProxy-CommandAPI clean build
+New-Item -ItemType Directory -Force .\\plugins | Out-Null
 Copy-Item ..\\ViaProxy-CommandAPI\\build\\libs\\ViaProxy-CommandAPI-0.1.0-SNAPSHOT.jar .\\plugins\\
 ```
 
-确保 `plugins/ViaProxy-CommandAPI-0.1.0-SNAPSHOT.jar` 与 NekoGate 插件同时存在。ViaProxy 会按插件依赖顺序先加载共享 API，再加载 NekoGate。
+### 3. 构建
+
+```sh
+cargo build --release
+```
+
+首次启动时会按需构建并安装 NekoGate 插件；这一步不会替代前面单独构建和安装 ViaProxy-CommandAPI。
 
 ### 4. 启动
 
-```powershell
-cargo run --release
+```sh
+cargo run --release -- --target 127.0.0.1:25570
 ```
 
-首次启动时，程序会先检查 ViaProxy 官方最新成功构建；如有更新，会下载并校验构建产物，备份旧 JAR 后替换。之后自动构建 NekoGate 插件、将插件复制到 `plugins/`，再启动 ViaProxy。**首次运行前还需要单独安装 ViaProxy-CommandAPI 插件**；它是 NekoGate 的必需依赖，不会被打包进 NekoGate JAR。更新检查默认每 24 小时执行一次，网络不可用时会继续使用本地旧版本。\n\n如需临时禁用 ViaProxy 自动更新，可设置环境变量 `NEKOGATE_DISABLE_VIAPROXY_AUTO_UPDATE=1`。
+启动时会构建 NekoGate 插件并复制到 `plugins/`，随后使用本地 `ViaProxy.jar` 启动。必须将 `--target` 替换为真实后端地址；如果后端与代理运行在同一台机器，后端端口不能与代理公开监听端口冲突。ViaProxy-CommandAPI 是必需运行时依赖，必须先完成构建并放入 `plugins/`；NekoGate 不会自动下载或更新 ViaProxy。
 
 如果希望直接运行编译后的程序：
 
@@ -104,8 +115,8 @@ cargo build --release
 | --- | --- | --- |
 | `--listen` | `0.0.0.0:25565` | NekoProxy 对 Minecraft 客户端开放的主监听地址 |
 | `--game-listen` | 未启用 | 可选的第二个游戏入口；启用 Login-Hall 时可设为 `0.0.0.0:25566` |
-| `--target` | `shiguangxu.minecraft.momeow.top:20226` | 后端 Minecraft 服务器地址 |
-| `--motd` | 内置时光墟 MOTD | 局域网发现广播使用的 MOTD |
+| `--target` | 必须指定 | 后端 Minecraft 服务器地址；不再提供隐式默认值，以免与代理监听端口冲突或回连自身 |
+| `--motd` | 通用 NekoProxy MOTD | 局域网发现广播使用的 MOTD |
 | `--lan-ip` | 未指定 | 指定用于 UDP 局域网发现的本机 IP |
 | `--no-broadcast` | 关闭 | 禁用 UDP 局域网发现广播 |
 | `--log-level` | `INFO` | 日志等级 |
@@ -137,7 +148,26 @@ cargo run --release -- --no-broadcast
 
 ## 控制台命令
 
-Rust 提供标准输入控制台，也会在本机开放一个 TCP 控制台（`127.0.0.1:25625`）。两种入口使用相同的命令处理逻辑。管理操作通过本机 IPC 转发给 ViaProxy 插件，不需要连接后端 RCON。
+Rust 始终提供标准输入控制台。可选 TCP 控制台仅在设置有效的 `NEKOGATE_CONSOLE_TOKEN`（至少 32 字节）时监听 `127.0.0.1:25625`；连接后必须先将令牌作为第一行发送，认证成功后才能执行管理命令。未配置令牌时，TCP 端口不会打开，标准输入控制台不受影响。TCP 客户端最多同时连接 8 个，认证阶段 10 秒超时，命令行长度限制为 4096 字节。
+
+启动示例：
+
+```sh
+export NEKOGATE_CONSOLE_TOKEN="$(openssl rand -hex 32)"
+cargo run --release
+```
+
+Windows PowerShell：
+
+```powershell
+$bytes = New-Object byte[] 32
+$rng = [Security.Cryptography.RandomNumberGenerator]::Create()
+$rng.GetBytes($bytes)
+$env:NEKOGATE_CONSOLE_TOKEN = [BitConverter]::ToString($bytes).Replace('-', '')
+cargo run --release
+```
+
+将同一个令牌配置到需要连接 TCP 控制台的本机管理客户端。不要把令牌提交到仓库、写入公开日志或分享给不可信进程。管理操作通过本机 IPC 转发给 ViaProxy 插件，不需要连接后端 RCON。
 
 | 命令 | 别名 | 用法与说明 |
 | --- | --- | --- |
@@ -170,7 +200,7 @@ help
 
 封禁数据库默认保存在 `plugins/NekoGate/bans.sqlite3`。请定期备份该文件；删除它会丢失本地封禁记录。封禁检查由 ViaProxy 插件执行，命令和封禁数据都不依赖后端服务器的 RCON。
 
-`op` / `deop` 只存在于 Rust 标准输入控制台和本机 TCP 控制台（`127.0.0.1:25625`），不会注册为游戏内命令。OP 状态写入 `plugins/NekoGate/permissions.properties`，执行后立即生效并在重启后保留；默认没有任何玩家获得扩展权限。
+`op` / `deop` 只存在于 Rust 标准输入控制台和启用了令牌认证的本机 TCP 控制台（`127.0.0.1:25625`），不会注册为游戏内命令。OP 状态写入 `plugins/NekoGate/permissions.properties`，执行后立即生效并在重启后保留；默认没有任何玩家获得扩展权限。
 
 ## NekoGate 独立账号认证
 
@@ -205,7 +235,7 @@ diagnostics.enabled=true
 diagnostics.slowOperationMillis=25
 ```
 
-认证诊断默认开启，会在 ViaProxy 控制台输出认证队列等待、Argon2、SQLite、结果回传耗时，以及 Java 堆内存和 GC 累计指标；超过阈值的同步命令分发/扩展事件监听会输出 `slow_stage`。日志不会记录账号名、密码或密码哈希。排查完成后可将 `diagnostics.enabled=false` 关闭。
+认证诊断默认关闭，以避免常态输出队列、Argon2、SQLite、堆内存和 GC 指标，也不会为每条连接安装诊断数据包观察器。需要排查性能问题时，可在 `plugins/NekoGate/auth.properties` 中临时设置 `diagnostics.enabled=true`；排查完成后恢复为 `false`。诊断日志不会记录账号名、密码或密码哈希。
 
 **离线模式安全提醒：** 离线服务器的 Minecraft 玩家名和 UUID 都不能证明 Mojang 账号所有权。NekoGate 因此使用独立账号名和密码验证；请不要把 NekoGate 密码复用于其他服务。
 
@@ -233,7 +263,7 @@ logging.locations=true
 - 默认的 Minecraft 监听地址是 `0.0.0.0:25565`，这意味着代理会接受来自所有网络接口的连接。请通过防火墙控制可访问范围。
 - ViaProxy 的监听地址由 Rust 程序设置为本机回环地址，默认端口为 `25568`。
 - NekoGate 与 ViaProxy 插件之间使用本机 IPC：Windows Named Pipe `\\\\.\\pipe\\nekogate-control`；Linux/macOS 使用运行目录 `plugins/NekoGate/nekogate-control.sock`。Unix socket 文件限制为当前用户读写，Windows 管道拒绝远程客户端。
-- Rust TCP 管理控制台仍绑定在 `127.0.0.1:25625`，仅供本机访问。NekoGate IPC 不监听 TCP 端口；请保持运行目录和临时目录的文件权限安全。
+- Rust TCP 管理控制台默认关闭；只有设置 `NEKOGATE_CONSOLE_TOKEN` 后才会绑定 `127.0.0.1:25625`，并要求每个客户端先认证。NekoGate IPC 不监听 TCP 端口；Windows Named Pipe DACL 限制为当前进程用户 SID，Unix socket 权限为 0600。
 - ViaProxy 启动参数当前使用 `--auth-method NONE`。请确认后端服务器的在线模式、身份验证和访问控制符合你的部署需求。
 
 ## 项目结构

@@ -66,7 +66,17 @@ pub fn start_viaproxy(
         .spawn()?;
 
     // 将 ViaProxy 的输出实时转发到主程序日志，避免丢失启动错误。
-    let stdout = child.stdout.take().expect("ViaProxy stdout 未捕获");
+    let stdout = match child.stdout.take() {
+        Some(stdout) => stdout,
+        None => {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::BrokenPipe,
+                "ViaProxy stdout pipe was not captured",
+            ).into());
+        }
+    };
     let stdout_logger = logger.clone();
     let stdout_thread = thread::spawn(move || {
         for line in BufReader::new(stdout).lines() {
@@ -83,7 +93,18 @@ pub fn start_viaproxy(
         }
     });
 
-    let stderr = child.stderr.take().expect("ViaProxy stderr 未捕获");
+    let stderr = match child.stderr.take() {
+        Some(stderr) => stderr,
+        None => {
+            let _ = child.kill();
+            let _ = child.wait();
+            let _ = stdout_thread.join();
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::BrokenPipe,
+                "ViaProxy stderr pipe was not captured",
+            ).into());
+        }
+    };
     let stderr_logger = logger.clone();
     let stderr_thread = thread::spawn(move || {
         for line in BufReader::new(stderr).lines() {

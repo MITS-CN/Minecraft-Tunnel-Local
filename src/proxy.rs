@@ -7,11 +7,16 @@ use std::time::{Duration, SystemTime};
 
 use crate::logger::Logger;
 use crate::mc::*;
+use crate::protocol::ProtocolStateProfile;
 use crate::util::*;
 
 static GLOBAL_UPLOAD: AtomicU64 = AtomicU64::new(0);
 static GLOBAL_DOWNLOAD: AtomicU64 = AtomicU64::new(0);
 pub static TOTAL_CONNECTIONS: AtomicU64 = AtomicU64::new(0);
+
+fn lock_players(players: &Players) -> std::sync::MutexGuard<'_, HashMap<u64, Player>> {
+    players.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+ }
 pub static ACTIVE_CONNECTIONS: AtomicU64 = AtomicU64::new(0);
 
 pub fn global_up() -> u64 {
@@ -24,6 +29,32 @@ pub fn global_down() -> u64 {
 const CONNECT_TIMEOUT_SECS: u64 = 10;
 const CONNECT_RETRY: u32 = 1;
 const HANDSHAKE_TIMEOUT_SECS: u64 = 5;
+const IDLE_TIMEOUT_SECS: u64 = 180;
+const WRITE_TIMEOUT_SECS: u64 = 30;
+pub const MAX_ACTIVE_CONNECTIONS: u64 = 256;
+
+/// Reserves an active-connection slot before the accept loop creates a worker thread.
+pub fn reserve_connection() -> Option<ConnectionPermit> {
+    let mut active = ACTIVE_CONNECTIONS.load(Ordering::Relaxed);
+    loop {
+        if active >= MAX_ACTIVE_CONNECTIONS {
+            return None;
+        }
+        match ACTIVE_CONNECTIONS.compare_exchange_weak(
+            active, active + 1, Ordering::AcqRel, Ordering::Relaxed,
+        ) {
+            Ok(_) => return Some(ConnectionPermit),
+            Err(actual) => active = actual,
+        }
+    }
+}
+
+pub struct ConnectionPermit;
+impl Drop for ConnectionPermit {
+    fn drop(&mut self) {
+        ACTIVE_CONNECTIONS.fetch_sub(1, Ordering::AcqRel);
+    }
+}
 
 pub struct Player {
     pub state: ConnState,
@@ -40,6 +71,7 @@ pub fn handle_client(
     t_port: u16,
     players: Players,
     logger: Arc<Logger>,
+    _permit: ConnectionPermit,
 ) {
     // The listener is nonblocking for accept(); explicitly make each accepted
     // client stream blocking before handing it to the packet-reading threads.
@@ -56,7 +88,7 @@ pub fn handle_client(
     }
 
     let total = TOTAL_CONNECTIONS.fetch_add(1, Ordering::Relaxed) + 1;
-    let active = ACTIVE_CONNECTIONS.fetch_add(1, Ordering::Relaxed) + 1;
+    let active = ACTIVE_CONNECTIONS.load(Ordering::Relaxed);
     let conn_id = format!("#{}", total);
     let start_ts = SystemTime::now();
 
@@ -84,7 +116,6 @@ pub fn handle_client(
                 conn_id,
                 pick_text(&logger.texts().no_data_msgs)
             ));
-            ACTIVE_CONNECTIONS.fetch_sub(1, Ordering::Relaxed);
             return;
         }
         Ok(None) => {
@@ -93,7 +124,6 @@ pub fn handle_client(
                 conn_id,
                 pick_text(&logger.texts().read_timeout_msgs)
             ));
-            ACTIVE_CONNECTIONS.fetch_sub(1, Ordering::Relaxed);
             return;
         }
         Err(e) => {
@@ -103,7 +133,6 @@ pub fn handle_client(
                 pick_text(&logger.texts().read_error_msgs),
                 e
             ));
-            ACTIVE_CONNECTIONS.fetch_sub(1, Ordering::Relaxed);
             return;
         }
     };
@@ -134,7 +163,6 @@ pub fn handle_client(
                     pick_text(&logger.texts().illegal_msgs),
                     h.next_state
                 ));
-                ACTIVE_CONNECTIONS.fetch_sub(1, Ordering::Relaxed);
                 return;
             }
         }
@@ -165,13 +193,27 @@ pub fn handle_client(
                 pick_text(&logger.texts().target_fail_msgs),
                 e
             ));
-            ACTIVE_CONNECTIONS.fetch_sub(1, Ordering::Relaxed);
             return;
         }
     };
 
     if let Err(e) = backend.set_nodelay(true) {
         logger.warn(&format!("[{}] 无法为 ViaProxy 套接字启用 TCP_NODELAY: {}", conn_id, e));
+    }
+
+    // Bound idle reads and stalled writes on both tunnel legs. Minecraft keep-alive
+    // traffic normally keeps healthy sessions active well inside this window.
+    if let Err(e) = client.set_read_timeout(Some(Duration::from_secs(IDLE_TIMEOUT_SECS))) {
+        logger.warn(&format!("[{}] 设置客户端空闲超时失败: {}", conn_id, e));
+    }
+    if let Err(e) = client.set_write_timeout(Some(Duration::from_secs(WRITE_TIMEOUT_SECS))) {
+        logger.warn(&format!("[{}] 设置客户端写入超时失败: {}", conn_id, e));
+    }
+    if let Err(e) = backend.set_read_timeout(Some(Duration::from_secs(IDLE_TIMEOUT_SECS))) {
+        logger.warn(&format!("[{}] 设置后端空闲超时失败: {}", conn_id, e));
+    }
+    if let Err(e) = backend.set_write_timeout(Some(Duration::from_secs(WRITE_TIMEOUT_SECS))) {
+        logger.warn(&format!("[{}] 设置后端写入超时失败: {}", conn_id, e));
     }
 
     logger.info(&format!(
@@ -185,19 +227,13 @@ pub fn handle_client(
     ));
 
     let forwarded_handshake = if handshake.as_ref().is_some_and(|h| h.next_state == 3) {
-        let (_, a) = read_varint_slice(&hs_pkt);
-        let (_, b) = read_varint_slice(&hs_pkt[a..]);
-        let (host_len, c) = read_varint_slice(&hs_pkt[a + b..]);
-        if a == 0 || b == 0 || c == 0 || host_len < 0 {
-            logger.warn(&format!("[{}] 转服握手格式异常，拒绝转发", conn_id));
-            ACTIVE_CONNECTIONS.fetch_sub(1, Ordering::Relaxed);
-            return;
-        }
-        let state_offset = a + b + c + host_len as usize + 2;
         let mut packet = hs_pkt.clone();
-        if state_offset >= packet.len() || packet[state_offset] != 3 {
+        let Some(state_offset) = transfer_intention_offset(&packet) else {
+            logger.warn(&format!("[{}] 转服握手格式异常，拒绝转发", conn_id));
+            return;
+        };
+        if packet[state_offset] != 3 {
             logger.warn(&format!("[{}] 转服握手意图编码异常，拒绝转发", conn_id));
-            ACTIVE_CONNECTIONS.fetch_sub(1, Ordering::Relaxed);
             return;
         }
         packet[state_offset] = 2;
@@ -212,13 +248,11 @@ pub fn handle_client(
         let mut bw = match backend.try_clone() {
             Ok(s) => s,
             Err(_) => {
-                ACTIVE_CONNECTIONS.fetch_sub(1, Ordering::Relaxed);
                 return;
             }
         };
         if let Err(e) = write_packet(&mut bw, &forwarded_handshake) {
             logger.warn(&format!("[{}] 握手转发失败: {}", conn_id, e));
-            ACTIVE_CONNECTIONS.fetch_sub(1, Ordering::Relaxed);
             return;
         }
     }
@@ -227,11 +261,10 @@ pub fn handle_client(
     let client_writer = match client.try_clone() {
         Ok(s) => Arc::new(Mutex::new(s)),
         Err(_) => {
-            ACTIVE_CONNECTIONS.fetch_sub(1, Ordering::Relaxed);
             return;
         }
     };
-    players.lock().unwrap().insert(
+    lock_players(&players).insert(
         total,
         Player {
             state: ConnState::Login,
@@ -248,14 +281,12 @@ pub fn handle_client(
     let c_reader = match client.try_clone() {
         Ok(s) => s,
         Err(_) => {
-            ACTIVE_CONNECTIONS.fetch_sub(1, Ordering::Relaxed);
             return;
         }
     };
     let mut b_writer = match backend.try_clone() {
         Ok(s) => s,
         Err(_) => {
-            ACTIVE_CONNECTIONS.fetch_sub(1, Ordering::Relaxed);
             return;
         }
     };
@@ -263,7 +294,10 @@ pub fn handle_client(
     let players_up = players.clone();
     let lg_up = logger.clone();
     let cid_up = conn_id.clone();
-    let up_handle = std::thread::spawn(move || {
+    let up_handle = std::thread::Builder::new()
+        .name(format!("nekoproxy-upstream-{}", conn_id))
+        .stack_size(512 * 1024)
+        .spawn(move || {
         let mut packet_count = 0u64;
         let mut frame_buffer = Vec::with_capacity(16 * 1024);
         loop {
@@ -287,12 +321,13 @@ pub fn handle_client(
             GLOBAL_UPLOAD.fetch_add(pkt.len() as u64, Ordering::Relaxed);
 
             {
-                let mut lock = players_up.lock().unwrap();
+                let mut lock = lock_players(&players_up);
                 if let Some(p) = lock.get_mut(&total) {
+                    let profile = ProtocolStateProfile::for_version(p.protocol_version);
                     if p.state == ConnState::Config && p.config_finish_sent {
                         if let Some(plain) = unwrap_payload(&pkt, p.compression_threshold) {
                             let (pid, _) = read_varint_slice(&plain);
-                            if pid == 0x03 {
+                            if pid == profile.configuration_finish_ack_packet_id {
                                 p.state = ConnState::Play;
                                 lg_up.info(&format!("[{}] -> Play", cid_up));
                             }
@@ -307,6 +342,19 @@ pub fn handle_client(
         }
         let _ = b_writer.shutdown(Shutdown::Both);
     });
+    let up_handle = match up_handle {
+        Ok(handle) => handle,
+        Err(error) => {
+            logger.error(&format!(
+                "[{}] 无法创建上行工作线程: {}",
+                conn_id, error
+            ));
+            let _ = client.shutdown(Shutdown::Both);
+            let _ = backend.shutdown(Shutdown::Both);
+            let _ = lock_players(&players).remove(&total);
+            return;
+        }
+    };
 
     // ---- 下行 ----
     let mut b_reader = BufReader::with_capacity(16 * 1024, backend);
@@ -334,33 +382,26 @@ pub fn handle_client(
         GLOBAL_DOWNLOAD.fetch_add(pkt.len() as u64, Ordering::Relaxed);
 
         {
-            let mut lock = players.lock().unwrap();
+            let mut lock = lock_players(&players);
             if let Some(p) = lock.get_mut(&total) {
                 let thresh = p.compression_threshold;
                 if let Some(plain) = unwrap_payload(&pkt, thresh) {
                     let (pid, off) = read_varint_slice(&plain);
-                    match (p.state, pid) {
-                        (ConnState::Login, 0x03) => {
-                            let (t, _) = read_varint_slice(&plain[off..]);
-                            p.compression_threshold = t;
-                            logger.info(&format!("[{}] Set Compression t={}", conn_id, t));
-                        }
-                        (ConnState::Login, 0x02) => {
-                            if p.protocol_version >= 764 {
-                                p.state = ConnState::Config;
-                            } else {
-                                p.state = ConnState::Play;
-                            }
-                            logger.info(&format!(
-                                "[{}] Login Success -> {:?}",
-                                conn_id, p.state
-                            ));
-                        }
-                        (ConnState::Config, 0x03) => {
-                            p.config_finish_sent = true;
-                            logger.info(&format!("[{}] Finish Config 下发", conn_id));
-                        }
-                        _ => {}
+                    let profile = ProtocolStateProfile::for_version(p.protocol_version);
+                    if p.state == ConnState::Login && pid == profile.login_set_compression_packet_id {
+                        let (threshold, _) = read_varint_slice(&plain[off..]);
+                        p.compression_threshold = threshold;
+                        logger.info(&format!("[{}] Set Compression t={}", conn_id, threshold));
+                    } else if p.state == ConnState::Login && pid == profile.login_success_packet_id {
+                        p.state = if profile.has_configuration_state {
+                            ConnState::Config
+                        } else {
+                            ConnState::Play
+                        };
+                        logger.info(&format!("[{}] Login Success -> {:?}", conn_id, p.state));
+                    } else if p.state == ConnState::Config && pid == profile.configuration_finish_packet_id {
+                        p.config_finish_sent = true;
+                        logger.info(&format!("[{}] Finish Config 下发", conn_id));
                     }
                 }
             }
@@ -377,8 +418,7 @@ pub fn handle_client(
 
     let _ = client_writer.lock().map(|w| w.shutdown(Shutdown::Both));
     let _ = up_handle.join();
-    players.lock().unwrap().remove(&total);
-    ACTIVE_CONNECTIONS.fetch_sub(1, Ordering::Relaxed);
+    let _ = lock_players(&players).remove(&total);
 
     let duration = SystemTime::now()
         .duration_since(start_ts)
@@ -396,6 +436,37 @@ pub fn handle_client(
         format_bytes(total_b),
         ACTIVE_CONNECTIONS.load(Ordering::Relaxed)
     ));
+}
+
+/// Finds the handshake intention byte after validating each VarInt and
+/// length boundary. The packet body starts with packet ID, protocol, host,
+/// port (two bytes), then intention.
+fn transfer_intention_offset(packet: &[u8]) -> Option<usize> {
+    let (packet_id, packet_id_len) = read_varint_slice(packet);
+    if packet_id != 0 || packet_id_len == 0 {
+        return None;
+    }
+
+    let protocol_offset = packet_id_len;
+    let (_, protocol_len) = read_varint_slice(packet.get(protocol_offset..)?);
+    if protocol_len == 0 {
+        return None;
+    }
+
+    let host_length_offset = protocol_offset.checked_add(protocol_len)?;
+    let (host_length, host_length_varint_bytes) =
+        read_varint_slice(packet.get(host_length_offset..)?);
+    if host_length <= 0 || host_length > 32_767 || host_length_varint_bytes == 0 {
+        return None;
+    }
+
+    let host_start = host_length_offset.checked_add(host_length_varint_bytes)?;
+    let host_end = host_start.checked_add(host_length as usize)?;
+    let intention_offset = host_end.checked_add(2)?;
+    if intention_offset >= packet.len() {
+        return None;
+    }
+    Some(intention_offset)
 }
 
 fn connect_with_retry(
@@ -434,4 +505,37 @@ fn connect_with_retry(
     Err(last_err.unwrap_or_else(|| {
         std::io::Error::new(std::io::ErrorKind::Other, "未知连接错误")
     }))
+}
+
+#[cfg(test)]
+mod transfer_handshake_tests {
+    use super::*;
+
+    #[test]
+    fn connection_permit_reserves_and_releases_one_slot() {
+        let before = ACTIVE_CONNECTIONS.load(Ordering::Relaxed);
+        let permit = reserve_connection().expect("connection slot should be available");
+        assert_eq!(ACTIVE_CONNECTIONS.load(Ordering::Relaxed), before + 1);
+        drop(permit);
+        assert_eq!(ACTIVE_CONNECTIONS.load(Ordering::Relaxed), before);
+    }
+
+    #[test]
+    fn locates_transfer_intention_after_varint_encoded_host() {
+        let host = b"localhost";
+        let mut packet = vec![0x00];
+        packet.extend(write_varint(774));
+        packet.extend(write_varint(host.len() as i32));
+        packet.extend_from_slice(host);
+        packet.extend_from_slice(&[0x63, 0xdd, 0x03]);
+
+        assert_eq!(transfer_intention_offset(&packet), Some(packet.len() - 1));
+    }
+
+    #[test]
+    fn rejects_truncated_or_non_handshake_payloads() {
+        assert_eq!(transfer_intention_offset(&[]), None);
+        assert_eq!(transfer_intention_offset(&[0x01, 0x00, 0x00, 0x00]), None);
+        assert_eq!(transfer_intention_offset(&[0x00, 0xFD, 0x05, 0x08, b'a']), None);
+    }
 }

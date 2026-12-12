@@ -3,12 +3,13 @@ mod lan;
 mod logger;
 mod mc;
 mod proxy;
+mod protocol;
 mod traffic;
 mod util;
 mod viaproxy;
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -16,8 +17,7 @@ use logger::Logger;
 use proxy::Players;
 
 const DEFAULT_LISTEN: &str = "0.0.0.0:25565";
-const DEFAULT_TARGET: &str = "shiguangxu.minecraft.momeow.top:20226";
-const DEFAULT_MOTD: &str = "\u{00A7}8[\u{00A7}r \u{00A7}l\u{00A7}cS\u{00A7}6h\u{00A7}ei\u{00A7}aG\u{00A7}bu\u{00A7}9a\u{00A7}dn\u{00A7}5g\u{00A7}cX\u{00A7}bu\u{00A7}r \u{00A7}8] \u{00A7}f时光墟 \u{00A7}8| \u{00A7}7shiguangxu.minecraft.momeow.top";
+const DEFAULT_MOTD: &str = "NekoProxy Minecraft Gateway";
 
 const BANNER: &str = r#"
 ███    ██ ███████ ██   ██  ██████          ███    ███ ██     ██ ███    ██ ██   ██
@@ -35,7 +35,7 @@ NekoProxy  ·  powered by Rust + ViaProxy
 struct Args {
     listen: String,
     game_listen: Option<String>,
-    target: String,
+    target: Option<String>,
     motd: String,
     lan_ip: Option<String>,
     no_broadcast: bool,
@@ -48,7 +48,7 @@ fn parse_args() -> Args {
     let mut a = Args {
         listen: DEFAULT_LISTEN.to_string(),
         game_listen: None,
-        target: DEFAULT_TARGET.to_string(),
+        target: None,
         motd: DEFAULT_MOTD.to_string(),
         lan_ip: None,
         no_broadcast: false,
@@ -61,27 +61,60 @@ fn parse_args() -> Args {
         match args[i].as_str() {
             "--listen" if i + 1 < args.len() => { a.listen = args[i + 1].clone(); i += 2; }
             "--game-listen" if i + 1 < args.len() => { a.game_listen = Some(args[i + 1].clone()); i += 2; }
-            "--target" if i + 1 < args.len() => { a.target = args[i + 1].clone(); i += 2; }
+            "--target" if i + 1 < args.len() => { a.target = Some(args[i + 1].clone()); i += 2; }
             "--motd" if i + 1 < args.len() => { a.motd = args[i + 1].clone(); i += 2; }
             "--lan-ip" if i + 1 < args.len() => { a.lan_ip = Some(args[i + 1].clone()); i += 2; }
             "--no-broadcast" => { a.no_broadcast = true; i += 1; }
             "--log-level" if i + 1 < args.len() => { a.log_level = args[i + 1].clone(); i += 2; }
             "--viaproxy-port" if i + 1 < args.len() => { a.viaproxy_port = args[i + 1].parse().unwrap_or(25568); i += 2; }
-            arg if !arg.starts_with("--") => { a.target = arg.to_string(); i += 1; }
+            arg if !arg.starts_with("--") => { a.target = Some(arg.to_string()); i += 1; }
             _ => i += 1,
         }
     }
     a
 }
 
+fn has_runtime_layout(directory: &Path) -> bool {
+    let scripts = directory.join("scripts");
+    (scripts.join("build-viaproxy-plugin.ps1").is_file()
+        || scripts.join("build-viaproxy-plugin.sh").is_file())
+        && directory.join("viaproxy-plugin").join("build.gradle").is_file()
+}
+
+fn resolve_runtime_directory() -> PathBuf {
+    let current = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    if let Ok(executable) = std::env::current_exe() {
+        if let Some(executable_directory) = executable.parent() {
+            // Handles both packaged layouts and Cargo's target/<profile> layout.
+            for candidate in executable_directory.ancestors().take(5) {
+                if has_runtime_layout(candidate) {
+                    return candidate.to_path_buf();
+                }
+            }
+        }
+    }
+    current
+}
+
 fn main() {
     let a = parse_args();
+    let target = match a.target.as_deref() {
+        Some(target) if !target.trim().is_empty() => target,
+        _ => {
+            eprintln!("[NekoProxy] 必须显式指定后端地址：--target <host:port>。为避免默认回连自身，不再设置隐式后端。");
+            return;
+        }
+    };
 
-    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-    let base_dir = std::env::current_exe()
-        .ok()
-        .and_then(|p| p.parent().map(|p| p.to_path_buf()))
-        .unwrap_or_else(|| cwd.clone());
+    let runtime_dir = resolve_runtime_directory();
+    if let Err(error) = std::env::set_current_dir(&runtime_dir) {
+        eprintln!("[NekoProxy] 无法切换到运行目录 {}: {}", runtime_dir.display(), error);
+        return;
+    }
+    // Normalize the process working directory once so Rust paths, Java/ViaProxy,
+    // Gradle scripts, plugin data, logs, and Unix IPC all resolve from one root.
+    let cwd = runtime_dir.clone();
+    let base_dir = runtime_dir;
 
     // Cargo places the executable under target/<profile>, but runtime assets
     // live in the project working directory. Prefer the working directory
@@ -94,18 +127,24 @@ fn main() {
         .unwrap_or_else(|| cwd.join("data"));
     let log_file = cwd.join("Log").join("proxy.log");
 
-    let logger = Arc::new(Logger::new(
+    let logger = match Logger::new(
         &data_dir,
         &log_file,
         util::level_from_str(&a.log_level),
-    ));
+    ) {
+        Ok(logger) => Arc::new(logger),
+        Err(error) => {
+            eprintln!("无法启动异步日志线程: {}", error);
+            return;
+        }
+    };
 
     println!("{}", BANNER.trim_end_matches('\n'));
     println!("            {}", util::pick_text(&logger.texts().banner_tails));
     println!();
 
     let (l_host, l_port) = util::split_host_port(&a.listen, 25565);
-    let (t_host, t_port) = util::split_host_port(&a.target, 25565);
+    let (t_host, t_port) = util::split_host_port(target, 25565);
 
     logger.info(&format!(
         "{} 时间={} Rust={} 日志级别={}",
@@ -204,9 +243,9 @@ fn main() {
     // commonly keep ViaProxy.jar in the project working directory.
     let viaproxy_jar_candidates = [
         cwd.join("ViaProxy.jar"),
-        cwd.join("ViaProxy-3.4.14.jar"),
+        cwd.join("ViaProxy-3.5.0.jar"),
         base_dir.join("ViaProxy.jar"),
-        base_dir.join("ViaProxy-3.4.14.jar"),
+        base_dir.join("ViaProxy-3.5.0.jar"),
     ];
 
     // Automatic ViaProxy updates are temporarily paused.
@@ -217,7 +256,7 @@ fn main() {
         Some(path) => path,
         None => {
             logger.error(&format!(
-                "ViaProxy JAR 未找到（支持 ViaProxy.jar 和 ViaProxy-3.4.14.jar），已检查: {}",
+                "ViaProxy JAR 未找到（支持 ViaProxy.jar 和 ViaProxy-3.5.0.jar），已检查: {}",
                 viaproxy_jar_candidates
                     .iter()
                     .map(|path| path.display().to_string())
@@ -230,8 +269,9 @@ fn main() {
 
     let viaproxy_host = "127.0.0.1".to_string();
     let viaproxy_addr = format!("{}:{}", viaproxy_host, a.viaproxy_port);
+    let viaproxy_jar_string = viaproxy_jar.to_string_lossy().into_owned();
     let viaproxy_child = match viaproxy::start_viaproxy(
-        viaproxy_jar.to_str().expect("ViaProxy.jar 路径不是有效的 UTF-8"),
+        &viaproxy_jar_string,
         &viaproxy_addr,
         &t_host,
         t_port,
@@ -247,10 +287,14 @@ fn main() {
     let running = Arc::new(AtomicBool::new(true));
     let running_ctrlc = running.clone();
     let logger_ctrlc = logger.clone();
-    ctrlc::set_handler(move || {
+    if let Err(error) = ctrlc::set_handler(move || {
         logger_ctrlc.info(&util::pick_text(&logger_ctrlc.texts().stop_msgs));
         running_ctrlc.store(false, Ordering::SeqCst);
-    }).expect("设置 Ctrl+C 处理器失败");
+    }) {
+        logger.error(&format!("设置 Ctrl+C 处理器失败: {}", error));
+        viaproxy::stop_viaproxy(viaproxy_child, logger.clone());
+        return;
+    }
 
     // ---------- 控制台 & 其他服务 ----------
     let players: Players = Arc::new(Mutex::new(HashMap::new()));
@@ -267,10 +311,15 @@ fn main() {
         Ok(l) => l,
         Err(e) => {
             logger.error(&format!("绑定代理入口 {}:{} 失败: {}", l_host, l_port, e));
+            viaproxy::stop_viaproxy(viaproxy_child, logger.clone());
             return;
         }
     };
-    listener.set_nonblocking(true).unwrap();
+    if let Err(error) = listener.set_nonblocking(true) {
+        logger.error(&format!("无法设置代理入口为非阻塞模式: {}", error));
+        viaproxy::stop_viaproxy(viaproxy_child, logger.clone());
+        return;
+    }
     let mut listeners = vec![listener];
 
     // The second entry point is opt-in. Without --game-listen, NekoProxy keeps
@@ -280,10 +329,15 @@ fn main() {
             Ok(l) => l,
             Err(e) => {
                 logger.error(&format!("绑定可选游戏入口 {} 失败: {}", game_listen, e));
+                viaproxy::stop_viaproxy(viaproxy_child, logger.clone());
                 return;
             }
         };
-        game_listener.set_nonblocking(true).unwrap();
+        if let Err(error) = game_listener.set_nonblocking(true) {
+            logger.error(&format!("无法设置可选游戏入口为非阻塞模式: {}", error));
+            viaproxy::stop_viaproxy(viaproxy_child, logger.clone());
+            return;
+        }
         logger.info(&format!("Login-Hall 双入口已启用：大厅 {}:{}；正式游戏 {}", l_host, l_port, game_listen));
         listeners.push(game_listener);
     } else {
@@ -297,15 +351,43 @@ fn main() {
         let mut accepted_any = false;
         for entry in &listeners {
             match entry.accept() {
-                Ok((client, _)) => {
+                Ok((client, client_addr)) => {
                     accepted_any = true;
+                    let permit = match proxy::reserve_connection() {
+                        Some(permit) => permit,
+                        None => {
+                            logger.warn(&format!(
+                                "代理连接数已达到上限 {}，拒绝新连接",
+                                proxy::MAX_ACTIVE_CONNECTIONS
+                            ));
+                            drop(client);
+                            continue;
+                        }
+                    };
                     let viaproxy_host = viaproxy_host.clone();
                     let viaproxy_port = a.viaproxy_port;
                     let players = players.clone();
-                    let logger = logger.clone();
-                    std::thread::spawn(move || {
-                        proxy::handle_client(client, viaproxy_host, viaproxy_port, players, logger);
-                    });
+                    let worker_logger = logger.clone();
+                    let error_logger = logger.clone();
+                    let spawn_result = std::thread::Builder::new()
+                        .name(format!("nekoproxy-client-{}", client_addr))
+                        .stack_size(512 * 1024)
+                        .spawn(move || {
+                            proxy::handle_client(
+                                client,
+                                viaproxy_host,
+                                viaproxy_port,
+                                players,
+                                worker_logger,
+                                permit,
+                            );
+                        });
+                    if let Err(error) = spawn_result {
+                        error_logger.error(&format!(
+                            "无法为客户端 {} 创建代理工作线程: {}",
+                            client_addr, error
+                        ));
+                    }
                 }
                 Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
                 Err(e) => logger.error(&format!("Accept 错误: {}", e)),
