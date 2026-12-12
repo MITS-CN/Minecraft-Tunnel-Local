@@ -688,8 +688,14 @@ public final class ViaProxyChatPlugin extends ViaProxyPlugin {
                     + " does not expose the packet types required for NekoGate title injection");
         }
 
+        Class<?> packetEnumClass = systemChat instanceof Enum<?> packetEnum
+                ? packetEnum.getDeclaringClass() : systemChat.getClass();
+        if (!ClientboundPacketType.class.isAssignableFrom(packetEnumClass)) {
+            throw new IllegalStateException("ViaVersion returned a non-enum packet type class for backend protocol "
+                    + serverVersion + ": " + packetEnumClass.getName());
+        }
         Class<? extends ClientboundPacketType> packetTypesClass =
-                (Class<? extends ClientboundPacketType>) systemChat.getClass();
+                (Class<? extends ClientboundPacketType>) packetEnumClass;
         VersionedPacketTransformer<ClientboundPacketType, ?> transformer =
                 (VersionedPacketTransformer<ClientboundPacketType, ?>) (VersionedPacketTransformer<?, ?>)
                         protocolManager.createPacketTransformer(serverVersion, packetTypesClass, null);
