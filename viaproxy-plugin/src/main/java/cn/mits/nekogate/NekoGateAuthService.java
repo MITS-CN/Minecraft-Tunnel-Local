@@ -77,7 +77,7 @@ final class NekoGateAuthService implements NekoGateAPI.AuthenticationService, Au
         defaults.setProperty("login.baseLockoutSeconds", "60");
         defaults.setProperty("login.maxLockoutSeconds", "900");
         defaults.setProperty("login.attemptIntervalMillis", "1000");
-        defaults.setProperty("diagnostics.enabled", "true");
+        defaults.setProperty("diagnostics.enabled", "false");
         defaults.setProperty("diagnostics.slowOperationMillis", "25");
         if (Files.exists(path)) try (var input = Files.newInputStream(path)) { this.config.load(input); }
         boolean changed = false;
@@ -100,7 +100,7 @@ final class NekoGateAuthService implements NekoGateAPI.AuthenticationService, Au
             catch (NumberFormatException error) { throw new java.io.IOException("Invalid auth setting: " + key, error); }
             if (value < 1) throw new java.io.IOException("Auth setting must be positive: " + key);
         }
-        String diagnosticsEnabled = this.config.getProperty("diagnostics.enabled", "true");
+        String diagnosticsEnabled = this.config.getProperty("diagnostics.enabled", "false");
         if (!diagnosticsEnabled.equalsIgnoreCase("true") && !diagnosticsEnabled.equalsIgnoreCase("false")) {
             throw new java.io.IOException("diagnostics.enabled must be true or false");
         }
@@ -261,7 +261,7 @@ final class NekoGateAuthService implements NekoGateAPI.AuthenticationService, Au
     }
 
     private boolean diagnosticsEnabled() {
-        return Boolean.parseBoolean(this.config.getProperty("diagnostics.enabled", "true"));
+        return Boolean.parseBoolean(this.config.getProperty("diagnostics.enabled", "false"));
     }
 
     void recordSynchronousTiming(String stage, long elapsedNanos) {
