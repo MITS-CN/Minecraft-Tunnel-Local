@@ -35,7 +35,7 @@ final class NekoGateDiagnosticLogger implements AutoCloseable {
         this.directory = dataDirectory.resolve("logs");
         this.activeFile = this.directory.resolve("diagnostics-current.log");
         Properties config = new Properties();
-        boolean configuredEnabled = true;
+        boolean configuredEnabled = false;
         try {
             Files.createDirectories(this.directory);
             Path configFile = dataDirectory.resolve("diagnostics.properties");
@@ -43,16 +43,16 @@ final class NekoGateDiagnosticLogger implements AutoCloseable {
                 Files.writeString(configFile,
                         "# NekoGate diagnostic logging\n" +
                         "# Writes detailed errors to plugins/NekoGate/logs; never to the terminal.\n" +
-                        "diagnostics.enabled=true\n",
+                        "diagnostics.enabled=false\n",
                         StandardCharsets.UTF_8, StandardOpenOption.CREATE_NEW);
             }
             try (var reader = Files.newBufferedReader(configFile, StandardCharsets.UTF_8)) {
                 config.load(reader);
             }
-            configuredEnabled = Boolean.parseBoolean(config.getProperty("diagnostics.enabled", "true"));
+            configuredEnabled = Boolean.parseBoolean(config.getProperty("diagnostics.enabled", "false"));
         } catch (IOException | IllegalArgumentException ignored) {
             // Diagnostics must never prevent the proxy from starting.
-            configuredEnabled = true;
+            configuredEnabled = false;
         }
         this.enabled = configuredEnabled;
         if (!this.enabled) return;
@@ -138,6 +138,27 @@ final class NekoGateDiagnosticLogger implements AutoCloseable {
             throw error;
         }
         Files.deleteIfExists(this.activeFile);
+        pruneArchives();
+    }
+
+    private void pruneArchives() throws IOException {
+        final int maxArchives = 10;
+        try (var files = Files.list(this.directory)) {
+            var archives = files
+                    .filter(path -> path.getFileName().toString().startsWith("diagnostics-")
+                            && path.getFileName().toString().endsWith(".zip"))
+                    .sorted((left, right) -> {
+                        try {
+                            return Files.getLastModifiedTime(right).compareTo(Files.getLastModifiedTime(left));
+                        } catch (IOException error) {
+                            return 0;
+                        }
+                    })
+                    .toList();
+            for (int i = maxArchives; i < archives.size(); i++) {
+                Files.deleteIfExists(archives.get(i));
+            }
+        }
     }
 
     @Override
