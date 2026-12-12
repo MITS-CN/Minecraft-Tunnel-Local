@@ -17,11 +17,20 @@ def commandApiJar = providers.gradleProperty('commandApiJar')
         .getOrElse('../ViaProxy-CommandAPI/build/libs/ViaProxy-CommandAPI-0.1.0-SNAPSHOT.jar')
 
 def commandApiFile = file(commandApiJar)
-if (!commandApiFile.isFile()) {
-    throw new GradleException("Missing ViaProxy-CommandAPI compile-time JAR: ${commandApiFile.absolutePath}. Clone XD1137/ViaProxy-CommandAPI (main), run 'gradle -p ../ViaProxy-CommandAPI clean build', then install its JAR in ./plugins.")
+
+sourceSets {
+    // Compile the public extension API independently so it can be published
+    // without requiring the optional CommandAPI plugin JAR.
+    api {
+        java {
+            srcDir 'src/main/java'
+            include 'cn/mits/nekogate/api/**'
+        }
+    }
 }
 
 dependencies {
+    apiCompileOnly('net.raphimc:ViaProxy:3.5.0') { transitive = false }
     // ViaProxy supplies the runtime API; it must not be bundled into the plugin.
     compileOnly('net.raphimc:ViaProxy:3.5.0') { transitive = false }
     // Loaded by ViaProxy as a declared plugin dependency; do not shade it into NekoGate.
@@ -38,6 +47,14 @@ dependencies {
 
 tasks.test {
     useJUnitPlatform()
+}
+
+tasks.named('compileJava') {
+    doFirst {
+        if (!commandApiFile.isFile()) {
+            throw new GradleException("Missing ViaProxy-CommandAPI compile-time JAR: ${commandApiFile.absolutePath}. Clone XD1137/ViaProxy-CommandAPI (main), run 'gradle -p ../ViaProxy-CommandAPI clean build', then install its JAR in ./plugins.")
+        }
+    }
 }
 
 tasks.withType(JavaCompile).configureEach {
@@ -65,8 +82,7 @@ jar {
 tasks.register('apiJar', Jar) {
     archiveBaseName = 'nekogate-api'
     archiveVersion = '1.6.0'
-    from sourceSets.main.output
-    include 'cn/mits/nekogate/api/**'
+    from sourceSets.api.output
 }
 
 tasks.named('build') {
