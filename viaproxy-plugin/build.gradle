@@ -59,7 +59,7 @@ jar {
 
 tasks.register('apiJar', Jar) {
     archiveBaseName = 'nekogate-api'
-    archiveVersion = project.version
+    archiveVersion = '1.6.0'
     from sourceSets.main.output
     include 'cn/mits/nekogate/api/**'
 }
