@@ -98,6 +98,7 @@ pub fn start_viaproxy(
         None => {
             let _ = child.kill();
             let _ = child.wait();
+            let _ = stdout_thread.join();
             return Err(std::io::Error::new(
                 std::io::ErrorKind::BrokenPipe,
                 "ViaProxy stderr pipe was not captured",
