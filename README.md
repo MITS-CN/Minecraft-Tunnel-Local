@@ -321,11 +321,28 @@ cargo run --release -- --log-level DEBUG
 需要启用大厅时，构建 Login-Hall 并将 `login-hall-plugin.jar` 放入 NekoProxy 运行目录的 `plugins/` 文件夹。安装该插件时，ViaProxy 运行环境需要 **Java 25 或更高版本**。然后启动 NekoProxy 时显式启用第二入口（不传该参数就不会监听游戏入口）：
 
 ```sh
-cargo run --release -- --game-listen 0.0.0.0:25566
+cargo run --release -- --target 127.0.0.1:25565 --game-listen 0.0.0.0:25566
 ```
 
 启用后：
 - `25565`（默认 `--listen`）：大厅入口，由 Login-Hall 插件路由到内嵌 Minestom 世界。
 - `25566`（`--game-listen`）：正式游戏入口，路由到 NekoProxy 配置的后端服务器。
 
-两个端口都应转发到同一个 NekoProxy 实例。可通过 `--listen` 和 `--game-listen` 自定义两个入口地址；地图、出生点和插件配置请查看 Login-Hall 仓库说明。
+两个端口都应转发到同一个 NekoProxy 实例。
+
+### 使用 Minecraft SRV 记录
+
+Minecraft Java 客户端首次连接时会查询 `_minecraft._tcp.<玩家输入的域名>`。若 SRV 记录指向另一个主机，客户端握手中携带的是解析后的目标主机名；Login-Hall 会沿用握手中的主机名发送 Transfer Packet，不会写死某个服务器域名。
+
+例如（仅为格式示例）：
+
+```dns
+_minecraft._tcp.play.example.org.  300  IN  SRV  0 5 25565 edge.example.net.
+edge.example.net.                  300  IN  A    203.0.113.10
+```
+
+SRV 记录中的端口用于玩家首次进入大厅。执行 `/ng start` 后，Transfer Packet 会连接同一目标主机的游戏入口端口（默认 `25566`）。因此，除 SRV 指向的大厅入口外，还必须让游戏入口 TCP 端口从公网可达，并转发到同一个 NekoProxy 实例；同时确保 Login-Hall 的 `entry.game-port` 与 NekoProxy 的 `--game-listen` 端口一致。SRV 记录本身不会开放或转发第二个端口。
+
+如果后端与游戏入口端口冲突，请另选空闲端口，并同步修改 `--game-listen`、Login-Hall 的 `entry.game-port`、防火墙和 NAT 转发规则。这里的 `--target` 是 NekoProxy 连接的后端地址，必须填写后端实际可达的 IP 或域名，不能填写监听用的通配地址 `0.0.0.0` / `::`。
+
+地图、出生点和插件配置请查看 Login-Hall 仓库说明。
