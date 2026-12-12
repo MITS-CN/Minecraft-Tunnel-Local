@@ -598,7 +598,7 @@ public final class ViaProxyChatPlugin extends ViaProxyPlugin {
             var targetPacketType = transformed.getPacketType();
             int targetPacketId = transformed.getId();
             NekoGateDiagnosticLogger diagnostics = this.diagnosticLogger;
-            if (diagnostics != null && viaClientProtocol.equals(ProtocolVersion.v1_20)) {
+            if (diagnostics != null) {
                 diagnostics.info("packet_injection.chat_target", Map.of(
                         "player", String.valueOf(connection.getGameProfile() == null ? null : connection.getGameProfile().getName()),
                         "proxyClientProtocol", Integer.toString(proxyClientProtocol),
