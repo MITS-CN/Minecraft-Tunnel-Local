@@ -418,7 +418,7 @@ pub fn handle_client(
 
     let _ = client_writer.lock().map(|w| w.shutdown(Shutdown::Both));
     let _ = up_handle.join();
-    lock_players(&players).remove(&total);
+    let _ = lock_players(&players).remove(&total);
 
     let duration = SystemTime::now()
         .duration_since(start_ts)
