@@ -79,9 +79,16 @@ New-Item -ItemType Directory -Force .\\plugins | Out-Null
 Copy-Item ..\\ViaProxy-CommandAPI\\build\\libs\\ViaProxy-CommandAPI-0.1.0-SNAPSHOT.jar .\\plugins\\
 ```
 
-### 3. 构建 NekoGate 插件
+### 3. 构建并启动
 
-### 4. 启动
+```sh
+cargo build --release
+cargo run --release
+```
+
+首次启动时会按需构建并安装 NekoGate 插件；这一步不会替代前面单独构建和安装 ViaProxy-CommandAPI。
+
+### 4. 直接运行
 
 ```powershell
 cargo run --release
