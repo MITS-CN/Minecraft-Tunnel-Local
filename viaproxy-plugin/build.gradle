@@ -9,7 +9,7 @@ repositories {
 }
 
 def commandApiJar = providers.gradleProperty('commandApiJar')
-        .getOrElse('../../ViaProxy-CommandAPI/build/libs/ViaProxy-CommandAPI-0.1.0-SNAPSHOT.jar')
+        .getOrElse('../ViaProxy-CommandAPI/build/libs/ViaProxy-CommandAPI-0.1.0-SNAPSHOT.jar')
 
 def commandApiFile = file(commandApiJar)
 if (!commandApiFile.isFile()) {
