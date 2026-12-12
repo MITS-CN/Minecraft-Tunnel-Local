@@ -140,41 +140,40 @@ fn main() {
         cwd.join("viaproxy-plugin").join("build").join("libs").join("nekogate-viaproxy-plugin.jar"),
         base_dir.join("viaproxy-plugin").join("build").join("libs").join("nekogate-viaproxy-plugin.jar"),
     ];
-    // Build the plugin on first launch so a fresh clone can start with one command.
-    if !plugin_candidates.iter().any(|path| path.is_file()) {
-        logger.info("[ViaProxy] 未找到聊天插件，正在自动构建 viaproxy-plugin...");
-        // Inherit the console streams instead of buffering them. This keeps Gradle's
-        // progress visible and, crucially, ensures startup failures are not hidden
-        // when the asynchronous logger thread is stopped by an early return.
-        #[cfg(windows)]
-        let build_result = std::process::Command::new("powershell")
-            .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "scripts/build-viaproxy-plugin.ps1"])
-            .current_dir(&cwd)
-            .status();
-        #[cfg(not(windows))]
-        let build_result = std::process::Command::new("sh")
-            .args(["scripts/build-viaproxy-plugin.sh"])
-            .current_dir(&cwd)
-            .status();
+    // Always run Gradle before launch. Gradle is incremental, and this prevents
+    // an existing but stale plugin JAR from surviving after source updates.
+    logger.info("[ViaProxy] 正在检查并构建聊天插件（Gradle 增量构建）...");
+    // Inherit the console streams instead of buffering them. This keeps Gradle's
+    // progress visible and, crucially, ensures startup failures are not hidden
+    // when the asynchronous logger thread is stopped by an early return.
+    #[cfg(windows)]
+    let build_result = std::process::Command::new("powershell")
+        .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "scripts/build-viaproxy-plugin.ps1"])
+        .current_dir(&cwd)
+        .status();
+    #[cfg(not(windows))]
+    let build_result = std::process::Command::new("sh")
+        .args(["scripts/build-viaproxy-plugin.sh"])
+        .current_dir(&cwd)
+        .status();
 
-        match build_result {
-            Ok(status) if status.success() => {
-                println!("[ViaProxy] Gradle 插件构建成功。");
-            }
-            Ok(status) => {
-                eprintln!(
-                    "[ViaProxy] 插件构建失败，Gradle 退出状态: {}。请检查上方 Gradle 输出。",
-                    status
-                );
-                return;
-            }
-            Err(e) => {
-                eprintln!(
-                    "[ViaProxy] 无法执行 Gradle 自动构建脚本: {}。请检查 PowerShell 或 sh 是否可用。",
-                    e
-                );
-                return;
-            }
+    match build_result {
+        Ok(status) if status.success() => {
+            println!("[ViaProxy] Gradle 插件构建成功。");
+        }
+        Ok(status) => {
+            eprintln!(
+                "[ViaProxy] 插件构建失败，Gradle 退出状态: {}。请检查上方 Gradle 输出。",
+                status
+            );
+            return;
+        }
+        Err(e) => {
+            eprintln!(
+                "[ViaProxy] 无法执行 Gradle 自动构建脚本: {}。请检查 PowerShell 或 sh 是否可用。",
+                e
+            );
+            return;
         }
     }
 
@@ -209,7 +208,6 @@ fn main() {
         base_dir.join("ViaProxy.jar"),
         base_dir.join("ViaProxy-3.4.14.jar"),
     ];
-    let viaproxy_jar_target = viaproxy_jar_candidates[0].clone();
 
     // Automatic ViaProxy updates are temporarily paused.
     // Keep the updater scripts in the repository for future manual use.
