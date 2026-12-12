@@ -152,8 +152,8 @@ final class NekoGateIpcServer implements AutoCloseable {
         StringBuilder line = new StringBuilder();
         int value;
         while ((value = reader.read()) != -1) {
-            if (value == '\\n') return line.toString();
-            if (value != '\\r') line.append((char) value);
+            if (value == '\n') return line.toString();
+            if (value != '\r') line.append((char) value);
             if (line.length() > MAX_REQUEST_BYTES) throw new IOException("IPC request exceeds size limit");
         }
         return line.length() == 0 ? null : line.toString();
