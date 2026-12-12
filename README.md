@@ -90,10 +90,10 @@ cargo build --release
 ### 4. 启动
 
 ```sh
-cargo run --release
+cargo run --release -- --target 127.0.0.1:25570
 ```
 
-启动时会构建 NekoGate 插件并复制到 `plugins/`，随后使用本地 `ViaProxy.jar` 启动。ViaProxy-CommandAPI 是必需运行时依赖，必须先完成构建并放入 `plugins/`；NekoGate 不会自动下载或更新 ViaProxy。
+启动时会构建 NekoGate 插件并复制到 `plugins/`，随后使用本地 `ViaProxy.jar` 启动。必须将 `--target` 替换为真实后端地址；如果后端与代理运行在同一台机器，后端端口不能与代理公开监听端口冲突。ViaProxy-CommandAPI 是必需运行时依赖，必须先完成构建并放入 `plugins/`；NekoGate 不会自动下载或更新 ViaProxy。
 
 如果希望直接运行编译后的程序：
 
@@ -115,7 +115,7 @@ cargo build --release
 | --- | --- | --- |
 | `--listen` | `0.0.0.0:25565` | NekoProxy 对 Minecraft 客户端开放的主监听地址 |
 | `--game-listen` | 未启用 | 可选的第二个游戏入口；启用 Login-Hall 时可设为 `0.0.0.0:25566` |
-| `--target` | `127.0.0.1:25565` | 后端 Minecraft 服务器地址 |
+| `--target` | 必须指定 | 后端 Minecraft 服务器地址；不再提供隐式默认值，以免与代理监听端口冲突或回连自身 |
 | `--motd` | 通用 NekoProxy MOTD | 局域网发现广播使用的 MOTD |
 | `--lan-ip` | 未指定 | 指定用于 UDP 局域网发现的本机 IP |
 | `--no-broadcast` | 关闭 | 禁用 UDP 局域网发现广播 |
