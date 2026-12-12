@@ -23,9 +23,17 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Set;
 import java.nio.file.attribute.PosixFilePermission;
+import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Function;
 
 /**
@@ -38,6 +46,19 @@ final class NekoGateIpcServer implements AutoCloseable {
     static final Path UNIX_SOCKET = Path.of("plugins", "NekoGate", "nekogate-control.sock").toAbsolutePath().normalize();
 
     private static final int MAX_REQUEST_BYTES = 65_536;
+    private static final long REQUEST_TIMEOUT_SECONDS = 5;
+    private final ThreadPoolExecutor clients = new ThreadPoolExecutor(4, 4, 0L, TimeUnit.MILLISECONDS,
+            new ArrayBlockingQueue<>(32), task -> {
+                Thread worker = new Thread(task, "nekogate-ipc-client");
+                worker.setDaemon(true);
+                return worker;
+            }, new ThreadPoolExecutor.AbortPolicy());
+    private final ScheduledExecutorService deadlines = Executors.newSingleThreadScheduledExecutor(task -> {
+        Thread worker = new Thread(task, "nekogate-ipc-deadlines");
+        worker.setDaemon(true);
+        return worker;
+    });
+    private final Set<WinNT.HANDLE> openPipes = ConcurrentHashMap.newKeySet();
     private final AtomicBoolean running = new AtomicBoolean();
     private final CountDownLatch ready = new CountDownLatch(1);
     private final Function<String, String> handler;
@@ -88,17 +109,12 @@ final class NekoGateIpcServer implements AutoCloseable {
                 catch (UnsupportedOperationException ignored) { }
                 System.out.println("[NekoGate] IPC listening on " + UNIX_SOCKET);
                 while (running.get()) {
-                    try (SocketChannel client = server.accept();
-                         BufferedReader reader = new BufferedReader(new InputStreamReader(
-                                 Channels.newInputStream(client), StandardCharsets.UTF_8));
-                         BufferedWriter writer = new BufferedWriter(new OutputStreamWriter(
-                                 Channels.newOutputStream(client), StandardCharsets.UTF_8))) {
-                        String request = readLineLimited(reader);
-                        writer.write(process(request));
-                        writer.newLine();
-                        writer.flush();
-                    } catch (IOException error) {
-                        if (running.get()) System.err.println("[NekoGate] IPC request failed: " + error);
+                    SocketChannel client = server.accept();
+                    try {
+                        clients.execute(() -> handleUnixClient(client));
+                    } catch (RejectedExecutionException overloaded) {
+                        try { client.close(); } catch (IOException ignored) { }
+                        System.err.println("[NekoGate] IPC client rejected: worker pool is full");
                     }
                 }
             }
@@ -107,6 +123,26 @@ final class NekoGateIpcServer implements AutoCloseable {
         } finally {
             unixServer = null;
             try { Files.deleteIfExists(UNIX_SOCKET); } catch (IOException ignored) { }
+        }
+    }
+
+    private void handleUnixClient(SocketChannel client) {
+        ScheduledFuture<?> deadline = deadlines.schedule(() -> {
+            try { client.close(); } catch (IOException ignored) { }
+        }, REQUEST_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+        try (client;
+             BufferedReader reader = new BufferedReader(new InputStreamReader(
+                     Channels.newInputStream(client), StandardCharsets.UTF_8));
+             BufferedWriter writer = new BufferedWriter(new OutputStreamWriter(
+                     Channels.newOutputStream(client), StandardCharsets.UTF_8))) {
+            String request = readLineLimited(reader);
+            writer.write(process(request));
+            writer.newLine();
+            writer.flush();
+        } catch (IOException error) {
+            if (running.get()) System.err.println("[NekoGate] IPC request failed: " + error);
+        } finally {
+            deadline.cancel(false);
         }
     }
 
@@ -122,30 +158,56 @@ final class NekoGateIpcServer implements AutoCloseable {
                 sleepQuietly(500);
                 continue;
             }
+            openPipes.add(pipe);
             activePipe = pipe;
             ready.countDown();
             try {
                 boolean connected = Kernel32.INSTANCE.ConnectNamedPipe(pipe, null)
                         || Kernel32.INSTANCE.GetLastError() == WinError.ERROR_PIPE_CONNECTED;
                 if (connected && running.get()) {
-                    String request = readWindowsLine(pipe);
-                    byte[] response = (process(request) + "\n").getBytes(StandardCharsets.UTF_8);
-                    IntByReference written = new IntByReference();
-                    if (!Kernel32.INSTANCE.WriteFile(pipe, response, response.length, written, null)
-                            || written.getValue() != response.length) {
-                        System.err.println("[NekoGate] Failed to write IPC response: " + Kernel32.INSTANCE.GetLastError());
+                    try {
+                        clients.execute(() -> handleWindowsClient(pipe));
+                        activePipe = null;
+                    } catch (RejectedExecutionException overloaded) {
+                        closeWindowsPipe(pipe);
+                        activePipe = null;
+                        System.err.println("[NekoGate] IPC client rejected: worker pool is full");
                     }
-                }
-            } catch (IOException error) {
-                if (running.get()) System.err.println("[NekoGate] IPC named-pipe request failed: " + error);
-            } finally {
-                if (activePipe == pipe) {
+                } else {
+                    closeWindowsPipe(pipe);
                     activePipe = null;
-                    Kernel32.INSTANCE.DisconnectNamedPipe(pipe);
-                    Kernel32.INSTANCE.CloseHandle(pipe);
                 }
+            } catch (Throwable error) {
+                closeWindowsPipe(pipe);
+                activePipe = null;
+                if (running.get()) System.err.println("[NekoGate] IPC named-pipe accept failed: " + error);
             }
         }
+    }
+
+    private void handleWindowsClient(WinNT.HANDLE pipe) {
+        ScheduledFuture<?> deadline = deadlines.schedule(() -> closeWindowsPipe(pipe),
+                REQUEST_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+        try {
+            String request = readWindowsLine(pipe);
+            byte[] response = (process(request) + "\n").getBytes(StandardCharsets.UTF_8);
+            IntByReference written = new IntByReference();
+            if (!Kernel32.INSTANCE.WriteFile(pipe, response, response.length, written, null)
+                    || written.getValue() != response.length) {
+                System.err.println("[NekoGate] Failed to write IPC response: " + Kernel32.INSTANCE.GetLastError());
+            }
+        } catch (IOException error) {
+            if (running.get()) System.err.println("[NekoGate] IPC named-pipe request failed: " + error);
+        } finally {
+            deadline.cancel(false);
+            closeWindowsPipe(pipe);
+        }
+    }
+
+    private void closeWindowsPipe(WinNT.HANDLE pipe) {
+        if (pipe == null || !openPipes.remove(pipe)) return;
+        Kernel32.INSTANCE.DisconnectNamedPipe(pipe);
+        Kernel32.INSTANCE.CloseHandle(pipe);
     }
 
     private static String readWindowsLine(WinNT.HANDLE pipe) throws IOException {
@@ -214,6 +276,9 @@ final class NekoGateIpcServer implements AutoCloseable {
         }
         ServerSocketChannel server = unixServer;
         if (server != null) try { server.close(); } catch (IOException ignored) { }
+        for (WinNT.HANDLE pipe : openPipes.toArray(WinNT.HANDLE[]::new)) closeWindowsPipe(pipe);
+        clients.shutdownNow();
+        deadlines.shutdownNow();
         Thread worker = thread;
         if (worker != null) worker.interrupt();
         try { Files.deleteIfExists(UNIX_SOCKET); } catch (IOException ignored) { }
