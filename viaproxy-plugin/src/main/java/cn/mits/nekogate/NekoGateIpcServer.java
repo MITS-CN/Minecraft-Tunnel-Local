@@ -1,9 +1,9 @@
 package cn.mits.nekogate;
 
-import com.sun.jna.Memory;
 import com.sun.jna.platform.win32.Kernel32;
 import com.sun.jna.platform.win32.WinBase;
 import com.sun.jna.platform.win32.WinNT;
+import com.sun.jna.platform.win32.WinError;
 import com.sun.jna.ptr.IntByReference;
 
 import java.io.BufferedReader;
@@ -14,13 +14,14 @@ import java.io.InputStreamReader;
 import java.io.OutputStreamWriter;
 import java.net.StandardProtocolFamily;
 import java.net.UnixDomainSocketAddress;
-import java.nio.ByteBuffer;
 import java.nio.channels.Channels;
 import java.nio.channels.ServerSocketChannel;
 import java.nio.channels.SocketChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Set;
+import java.nio.file.attribute.PosixFilePermission;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Function;
 
@@ -60,6 +61,9 @@ final class NekoGateIpcServer implements AutoCloseable {
             Files.deleteIfExists(UNIX_SOCKET);
             try (ServerSocketChannel server = ServerSocketChannel.open(StandardProtocolFamily.UNIX)) {
                 server.bind(UnixDomainSocketAddress.of(UNIX_SOCKET));
+                try { Files.setPosixFilePermissions(UNIX_SOCKET, Set.of(
+                        PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE)); }
+                catch (UnsupportedOperationException ignored) { }
                 System.out.println("[NekoGate] IPC listening on " + UNIX_SOCKET);
                 while (running.get()) {
                     try (SocketChannel client = server.accept();
@@ -88,7 +92,7 @@ final class NekoGateIpcServer implements AutoCloseable {
             WinNT.HANDLE pipe = Kernel32.INSTANCE.CreateNamedPipe(
                     WINDOWS_PIPE,
                     WinBase.PIPE_ACCESS_DUPLEX,
-                    WinBase.PIPE_TYPE_BYTE | WinBase.PIPE_READMODE_BYTE | WinBase.PIPE_WAIT,
+                    WinBase.PIPE_TYPE_BYTE | WinBase.PIPE_READMODE_BYTE | WinBase.PIPE_WAIT | WinBase.PIPE_REJECT_REMOTE_CLIENTS,
                     1, MAX_REQUEST_BYTES, MAX_REQUEST_BYTES, 0, null);
             if (pipe == null || WinBase.INVALID_HANDLE_VALUE.equals(pipe)) {
                 if (running.get()) System.err.println("[NekoGate] CreateNamedPipe failed: " + Kernel32.INSTANCE.GetLastError());
@@ -98,7 +102,7 @@ final class NekoGateIpcServer implements AutoCloseable {
             activePipe = pipe;
             try {
                 boolean connected = Kernel32.INSTANCE.ConnectNamedPipe(pipe, null)
-                        || Kernel32.INSTANCE.GetLastError() == WinBase.ERROR_PIPE_CONNECTED;
+                        || Kernel32.INSTANCE.GetLastError() == WinError.ERROR_PIPE_CONNECTED;
                 if (connected && running.get()) {
                     String request = readWindowsLine(pipe);
                     byte[] response = (process(request) + "\n").getBytes(StandardCharsets.UTF_8);
