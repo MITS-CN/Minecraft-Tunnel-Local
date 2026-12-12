@@ -16,8 +16,8 @@ use logger::Logger;
 use proxy::Players;
 
 const DEFAULT_LISTEN: &str = "0.0.0.0:25565";
-const DEFAULT_TARGET: &str = "shiguangxu.minecraft.momeow.top:20226";
-const DEFAULT_MOTD: &str = "\u{00A7}8[\u{00A7}r \u{00A7}l\u{00A7}cS\u{00A7}6h\u{00A7}ei\u{00A7}aG\u{00A7}bu\u{00A7}9a\u{00A7}dn\u{00A7}5g\u{00A7}cX\u{00A7}bu\u{00A7}r \u{00A7}8] \u{00A7}f时光墟 \u{00A7}8| \u{00A7}7shiguangxu.minecraft.momeow.top";
+const DEFAULT_TARGET: &str = "127.0.0.1:25565";
+const DEFAULT_MOTD: &str = "NekoProxy Minecraft Gateway";
 
 const BANNER: &str = r#"
 ███    ██ ███████ ██   ██  ██████          ███    ███ ██     ██ ███    ██ ██   ██
@@ -204,9 +204,9 @@ fn main() {
     // commonly keep ViaProxy.jar in the project working directory.
     let viaproxy_jar_candidates = [
         cwd.join("ViaProxy.jar"),
-        cwd.join("ViaProxy-3.4.14.jar"),
+        cwd.join("ViaProxy-3.5.0.jar"),
         base_dir.join("ViaProxy.jar"),
-        base_dir.join("ViaProxy-3.4.14.jar"),
+        base_dir.join("ViaProxy-3.5.0.jar"),
     ];
 
     // Automatic ViaProxy updates are temporarily paused.
@@ -217,7 +217,7 @@ fn main() {
         Some(path) => path,
         None => {
             logger.error(&format!(
-                "ViaProxy JAR 未找到（支持 ViaProxy.jar 和 ViaProxy-3.4.14.jar），已检查: {}",
+                "ViaProxy JAR 未找到（支持 ViaProxy.jar 和 ViaProxy-3.5.0.jar），已检查: {}",
                 viaproxy_jar_candidates
                     .iter()
                     .map(|path| path.display().to_string())
