@@ -293,7 +293,10 @@ pub fn handle_client(
     let players_up = players.clone();
     let lg_up = logger.clone();
     let cid_up = conn_id.clone();
-    let up_handle = std::thread::spawn(move || {
+    let up_handle = std::thread::Builder::new()
+        .name(format!("nekoproxy-upstream-{}", conn_id))
+        .stack_size(512 * 1024)
+        .spawn(move || {
         let mut packet_count = 0u64;
         let mut frame_buffer = Vec::with_capacity(16 * 1024);
         loop {
@@ -337,6 +340,19 @@ pub fn handle_client(
         }
         let _ = b_writer.shutdown(Shutdown::Both);
     });
+    let up_handle = match up_handle {
+        Ok(handle) => handle,
+        Err(error) => {
+            logger.error(&format!(
+                "[{}] 无法创建上行工作线程: {}",
+                conn_id, error
+            ));
+            let _ = client.shutdown(Shutdown::Both);
+            let _ = backend.shutdown(Shutdown::Both);
+            lock_players(&players).remove(&total);
+            return;
+        }
+    };
 
     // ---- 下行 ----
     let mut b_reader = BufReader::with_capacity(16 * 1024, backend);
