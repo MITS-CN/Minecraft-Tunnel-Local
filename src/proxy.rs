@@ -363,7 +363,7 @@ pub fn handle_client(
         GLOBAL_DOWNLOAD.fetch_add(pkt.len() as u64, Ordering::Relaxed);
 
         {
-            let mut lock = players.lock().unwrap();
+            let mut lock = lock_players(&players);
             if let Some(p) = lock.get_mut(&total) {
                 let thresh = p.compression_threshold;
                 if let Some(plain) = unwrap_payload(&pkt, thresh) {
@@ -406,7 +406,7 @@ pub fn handle_client(
 
     let _ = client_writer.lock().map(|w| w.shutdown(Shutdown::Both));
     let _ = up_handle.join();
-    players.lock().unwrap().remove(&total);
+    lock_players(&players).remove(&total);
 
     let duration = SystemTime::now()
         .duration_since(start_ts)
