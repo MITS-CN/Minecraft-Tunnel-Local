@@ -39,6 +39,7 @@ final class NekoGateIpcServer implements AutoCloseable {
     private final Function<String, String> handler;
     private volatile Thread thread;
     private volatile WinNT.HANDLE activePipe;
+    private volatile ServerSocketChannel unixServer;
 
     NekoGateIpcServer(Function<String, String> handler) {
         this.handler = handler;
@@ -61,6 +62,7 @@ final class NekoGateIpcServer implements AutoCloseable {
             Files.deleteIfExists(UNIX_SOCKET);
             try (ServerSocketChannel server = ServerSocketChannel.open(StandardProtocolFamily.UNIX)) {
                 server.bind(UnixDomainSocketAddress.of(UNIX_SOCKET));
+                unixServer = server;
                 try { Files.setPosixFilePermissions(UNIX_SOCKET, Set.of(
                         PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE)); }
                 catch (UnsupportedOperationException ignored) { }
@@ -83,6 +85,7 @@ final class NekoGateIpcServer implements AutoCloseable {
         } catch (IOException error) {
             if (running.get()) throw new IllegalStateException("Could not start NekoGate Unix IPC server", error);
         } finally {
+            unixServer = null;
             try { Files.deleteIfExists(UNIX_SOCKET); } catch (IOException ignored) { }
         }
     }
@@ -172,6 +175,8 @@ final class NekoGateIpcServer implements AutoCloseable {
         running.set(false);
         WinNT.HANDLE pipe = activePipe;
         if (pipe != null) Kernel32.INSTANCE.CloseHandle(pipe);
+        ServerSocketChannel server = unixServer;
+        if (server != null) try { server.close(); } catch (IOException ignored) { }
         Thread worker = thread;
         if (worker != null) worker.interrupt();
         try { Files.deleteIfExists(UNIX_SOCKET); } catch (IOException ignored) { }
