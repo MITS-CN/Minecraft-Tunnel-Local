@@ -28,8 +28,7 @@ dependencies {
     implementation('net.java.dev.jna:jna-platform:5.18.1')
     testImplementation('org.junit.jupiter:junit-jupiter:5.11.4')
     testRuntimeOnly('org.junit.platform:junit-platform-launcher:1.11.4')
-    testImplementation('com.viaversion:viaversion-common:5.13.0')
-    testImplementation('net.raphimc.netminecraft:all:3.1.8')
+    testImplementation('net.raphimc:ViaProxy:3.5.0') { transitive = false }
 }
 
 tasks.test {
