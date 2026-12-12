@@ -33,7 +33,7 @@ import java.util.function.Function;
  */
 final class NekoGateIpcServer implements AutoCloseable {
     static final String WINDOWS_PIPE = "\\\\.\\pipe\\nekogate-control";
-    static final Path UNIX_SOCKET = Path.of(System.getProperty("java.io.tmpdir"), "nekogate-control.sock");
+    static final Path UNIX_SOCKET = Path.of("plugins", "NekoGate", "nekogate-control.sock").toAbsolutePath().normalize();
 
     private static final int MAX_REQUEST_BYTES = 65_536;
     private final AtomicBoolean running = new AtomicBoolean();
@@ -60,6 +60,7 @@ final class NekoGateIpcServer implements AutoCloseable {
 
     private void runUnix() {
         try {
+            Files.createDirectories(UNIX_SOCKET.getParent());
             Files.deleteIfExists(UNIX_SOCKET);
             try (ServerSocketChannel server = ServerSocketChannel.open(StandardProtocolFamily.UNIX)) {
                 server.bind(UnixDomainSocketAddress.of(UNIX_SOCKET));
