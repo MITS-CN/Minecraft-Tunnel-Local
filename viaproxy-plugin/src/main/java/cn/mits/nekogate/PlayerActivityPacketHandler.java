@@ -174,8 +174,9 @@ final class PlayerActivityPacketHandler extends PacketHandler {
             }
             // Declare Commands is now owned by ViaProxy-CommandAPI. Keep this
             // handler focused on activity observation and NekoGate auth commands.
-            if (serverProtocol == ProtocolVersion.v1_21_11.getVersion()
-                    || serverProtocol >= MCVersion.v26_3) {
+            PlayerActivityProtocolProfile protocolProfile =
+                    PlayerActivityProtocolProfile.forProtocol(serverProtocol).orElse(null);
+            if (protocolProfile != null) {
                 if (type == MCPackets.S2C_PLAYER_INFO_UPDATE) {
                     updateBackendPlayerNames(unknown.data, serverProtocol);
                     unknown.data = rewritePlayerInfoUpdate(unknown.data, serverProtocol);
@@ -287,6 +288,9 @@ final class PlayerActivityPacketHandler extends PacketHandler {
      */
     private void updateBackendPlayerNames(byte[] data, int protocolVersion) {
         if (data == null || data.length == 0) return;
+        PlayerActivityProtocolProfile protocolProfile =
+                PlayerActivityProtocolProfile.forProtocol(protocolVersion).orElse(null);
+        if (protocolProfile == null) return;
         ByteBuf buffer = Unpooled.wrappedBuffer(data);
         try {
             int actions = buffer.readUnsignedByte();
@@ -325,7 +329,7 @@ final class PlayerActivityPacketHandler extends PacketHandler {
                 if ((actions & 0x08) != 0) buffer.readBoolean(); // Listed
                 if ((actions & 0x10) != 0) PacketTypes.readVarInt(buffer); // Latency
                 if ((actions & 0x20) != 0) {
-                    if (protocolVersion == ProtocolVersion.v1_21_11.getVersion()) {
+                    if (protocolProfile.trustedOptionalDisplayNameTag()) {
                         Types.TRUSTED_OPTIONAL_TAG.read(buffer);
                     } else {
                         Types.OPTIONAL_TAG.read(buffer);
@@ -348,6 +352,9 @@ final class PlayerActivityPacketHandler extends PacketHandler {
      */
     private byte[] rewritePlayerInfoUpdate(byte[] data, int protocolVersion) {
         if (data == null || data.length == 0 || this.extensionApi == null) return data;
+        PlayerActivityProtocolProfile protocolProfile =
+                PlayerActivityProtocolProfile.forProtocol(protocolVersion).orElse(null);
+        if (protocolProfile == null) return data;
         ByteBuf input = Unpooled.wrappedBuffer(data);
         ByteBuf output = Unpooled.buffer(data.length + 128);
         try {
@@ -417,7 +424,7 @@ final class PlayerActivityPacketHandler extends PacketHandler {
                 Tag configuredDisplayName = configuredTabDisplayName(username);
                 if ((originalActions & 0x20) != 0) {
                     fieldStart = input.readerIndex();
-                    if (protocolVersion == ProtocolVersion.v1_21_11.getVersion()) {
+                    if (protocolProfile.trustedOptionalDisplayNameTag()) {
                         Types.TRUSTED_OPTIONAL_TAG.read(input);
                     } else {
                         Types.OPTIONAL_TAG.read(input);
@@ -463,7 +470,12 @@ final class PlayerActivityPacketHandler extends PacketHandler {
     }
 
     private static void writeOptionalDisplayName(ByteBuf output, int protocolVersion, Tag displayName) {
-        if (protocolVersion == ProtocolVersion.v1_21_11.getVersion()) {
+        PlayerActivityProtocolProfile protocolProfile =
+                PlayerActivityProtocolProfile.forProtocol(protocolVersion).orElse(null);
+        if (protocolProfile == null) {
+            throw new IllegalArgumentException("Unsupported player activity protocol: " + protocolVersion);
+        }
+        if (protocolProfile.trustedOptionalDisplayNameTag()) {
             Types.TRUSTED_OPTIONAL_TAG.write(output, displayName);
         } else {
             Types.OPTIONAL_TAG.write(output, displayName);
@@ -477,7 +489,8 @@ final class PlayerActivityPacketHandler extends PacketHandler {
      */
     private byte[] rewritePlayerChat(byte[] data, int protocolVersion) {
         if (data == null || data.length == 0 || this.extensionApi == null
-                || protocolVersion < MCVersion.v26_3) return data;
+                || PlayerActivityProtocolProfile.forProtocol(protocolVersion)
+                        .filter(PlayerActivityProtocolProfile::is26_3).isEmpty()) return data;
         ByteBuf input = Unpooled.wrappedBuffer(data);
         ByteBuf output = Unpooled.buffer(data.length + 128);
         try {
@@ -664,11 +677,19 @@ final class PlayerActivityPacketHandler extends PacketHandler {
             CompoundTag component = displayName == null ? null : toTag(Component.join(
                     displayName.prefix(), displayName.name(), displayName.suffix()));
             int serverProtocol = this.proxyConnection.getServerVersion().getVersion();
+            PlayerActivityProtocolProfile protocolProfile =
+                    PlayerActivityProtocolProfile.forProtocol(serverProtocol).orElse(null);
+            if (protocolProfile == null) {
+                System.err.println("[NekoGate][HEAD-NAME] Unsupported backend protocol for player metadata: " + serverProtocol);
+                return;
+            }
             boolean sent;
-            if (serverProtocol == ProtocolVersion.v1_21_11.getVersion()) {
+            if (protocolProfile.layout() == PlayerActivityProtocolProfile.Layout.V1_21_11) {
                 var metadata = List.of(
-                        new EntityData(2, VersionedTypes.V1_21_11.entityDataTypes().byId(6), component),
-                        new EntityData(3, VersionedTypes.V1_21_11.entityDataTypes().byId(8), displayName != null)
+                        new EntityData(protocolProfile.customNameMetadataIndex(),
+                                VersionedTypes.V1_21_11.entityDataTypes().byId(protocolProfile.customNameSerializerId()), component),
+                        new EntityData(protocolProfile.customNameVisibleMetadataIndex(),
+                                VersionedTypes.V1_21_11.entityDataTypes().byId(protocolProfile.customNameVisibleSerializerId()), displayName != null)
                 );
                 sent = headNameTransformer1_21_11().scheduleSend(
                         user, ClientboundPackets1_21_11.SET_ENTITY_DATA, packet -> {
@@ -677,8 +698,10 @@ final class PlayerActivityPacketHandler extends PacketHandler {
                         });
             } else {
                 var metadata = List.of(
-                        new EntityData(2, VersionedTypes.V26_3.entityDataTypes().byId(6), component),
-                        new EntityData(3, VersionedTypes.V26_3.entityDataTypes().byId(8), displayName != null)
+                        new EntityData(protocolProfile.customNameMetadataIndex(),
+                                VersionedTypes.V26_3.entityDataTypes().byId(protocolProfile.customNameSerializerId()), component),
+                        new EntityData(protocolProfile.customNameVisibleMetadataIndex(),
+                                VersionedTypes.V26_3.entityDataTypes().byId(protocolProfile.customNameVisibleSerializerId()), displayName != null)
                 );
                 sent = headNameTransformer26_3().scheduleSend(
                         user, ClientboundPackets26_3.SET_ENTITY_DATA, packet -> {
