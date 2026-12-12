@@ -40,7 +40,7 @@ NekoProxy Rust  <---- 本机 IPC（Windows Named Pipe / Unix Domain Socket） --
                                                    +---- SQLite 封禁数据库
 ```
 
-Rust 代理负责接入客户端、跟踪连接状态和统计流量；ViaProxy 负责协议转换及后端连接。Rust 接入层最多保留 256 条活动连接；握手读取超时为 5 秒，登录后的空闲读取超时为 180 秒，阻塞写入超时为 30 秒。ViaProxy 管理插件通过本机 IPC 接收 Rust 控制台的 JSON 命令，直接管理 ViaProxy 玩家会话；Windows 使用 Named Pipe，Linux/macOS 使用 Unix Domain Socket。该 IPC 只承载管理/API 控制消息，Minecraft 客户端与 ViaProxy、ViaProxy 与后端之间的游戏数据仍走原有 TCP。消息包仍经 ViaVersion 转换。封禁数据由插件写入 SQLite，并在玩家登录时检查。
+Rust 代理负责接入客户端、跟踪连接状态和统计流量；ViaProxy 负责协议转换及后端连接。Rust 接入层最多保留 256 条活动连接；每个代理工作线程的栈限制为 512 KiB；握手读取超时为 5 秒，登录后的空闲读取超时为 180 秒，阻塞写入超时为 30 秒。ViaProxy 管理插件通过本机 IPC 接收 Rust 控制台的 JSON 命令，直接管理 ViaProxy 玩家会话；Windows 使用 Named Pipe，Linux/macOS 使用 Unix Domain Socket。该 IPC 只承载管理/API 控制消息，Minecraft 客户端与 ViaProxy、ViaProxy 与后端之间的游戏数据仍走原有 TCP。消息包仍经 ViaVersion 转换。封禁数据由插件写入 SQLite，并在玩家登录时检查。
 
 ## 环境要求
 
