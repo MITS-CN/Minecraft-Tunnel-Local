@@ -265,6 +265,7 @@ pub fn handle_client(
     let cid_up = conn_id.clone();
     let up_handle = std::thread::spawn(move || {
         let mut packet_count = 0u64;
+        let mut frame_buffer = Vec::with_capacity(16 * 1024);
         loop {
             let pkt = match read_packet(&mut c_reader) {
                 Ok(p) if !p.is_empty() => p,
@@ -308,7 +309,8 @@ pub fn handle_client(
     });
 
     // ---- 下行 ----
-    let mut b_reader = backend;
+    let mut b_reader = BufReader::with_capacity(16 * 1024, backend);
+    let mut down_frame_buffer = Vec::with_capacity(16 * 1024);
     let mut down_bytes: u64 = 0;
     let mut down_packets = 0u64;
     loop {
