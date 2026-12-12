@@ -12,6 +12,10 @@ use crate::util::*;
 static GLOBAL_UPLOAD: AtomicU64 = AtomicU64::new(0);
 static GLOBAL_DOWNLOAD: AtomicU64 = AtomicU64::new(0);
 pub static TOTAL_CONNECTIONS: AtomicU64 = AtomicU64::new(0);
+
+fn lock_players(players: &Players) -> std::sync::MutexGuard<'_, HashMap<String, PlayerInfo>> {
+    players.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+ }
 pub static ACTIVE_CONNECTIONS: AtomicU64 = AtomicU64::new(0);
 
 pub fn global_up() -> u64 {
@@ -258,7 +262,7 @@ pub fn handle_client(
             return;
         }
     };
-    players.lock().unwrap().insert(
+    lock_players(&players).insert(
         total,
         Player {
             state: ConnState::Login,
@@ -312,7 +316,7 @@ pub fn handle_client(
             GLOBAL_UPLOAD.fetch_add(pkt.len() as u64, Ordering::Relaxed);
 
             {
-                let mut lock = players_up.lock().unwrap();
+                let mut lock = lock_players(&players_up);
                 if let Some(p) = lock.get_mut(&total) {
                     if p.state == ConnState::Config && p.config_finish_sent {
                         if let Some(plain) = unwrap_payload(&pkt, p.compression_threshold) {
