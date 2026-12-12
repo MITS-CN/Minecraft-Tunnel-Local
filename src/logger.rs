@@ -172,14 +172,14 @@ impl Logger {
             }
         })?;
 
-        Logger {
+        Ok(Logger {
             level_names,
             keyword_faces,
             texts,
             pool_idx: Mutex::new(HashMap::new()),
             log_tx,
             level: AtomicU8::new(min_level),
-        }
+        })
     }
 
     pub fn texts(&self) -> &TextsData {
