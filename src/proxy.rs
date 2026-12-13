@@ -1,6 +1,8 @@
-﻿use std::collections::HashMap;
+use std::collections::HashMap;
 use std::io::BufReader;
-use std::net::{Shutdown, TcpStream};
+use std::net::{IpAddr, Ipv4Addr, Shutdown, SocketAddr, TcpStream};
+use std::sync::OnceLock;
+use socket2::{Domain, Protocol, SockAddr, Socket, Type};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
@@ -11,6 +13,28 @@ use crate::protocol::ProtocolStateProfile;
 use crate::util::*;
 
 static GLOBAL_UPLOAD: AtomicU64 = AtomicU64::new(0);
+static NEXT_PROXY_SOURCE_IP: AtomicU64 = AtomicU64::new(1);
+static PROXY_SOURCE_IPS: OnceLock<Mutex<HashMap<IpAddr, Ipv4Addr>>> = OnceLock::new();
+
+/// ViaProxy's TransferDataHolder correlates a pending transfer by the peer IP
+/// of its client channel. All clients normally appear as 127.0.0.1 because this
+/// Rust process relays their sockets. Give each stable LAN peer IP its own
+/// loopback source IP so concurrent players do not overwrite each other's
+/// pending transfer redirects.
+fn proxy_source_ip(peer_ip: IpAddr) -> Ipv4Addr {
+    let addresses = PROXY_SOURCE_IPS.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut addresses = addresses.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    *addresses.entry(peer_ip).or_insert_with(|| {
+        let index = NEXT_PROXY_SOURCE_IP.fetch_add(1, Ordering::Relaxed);
+        // Allocate 127.0.0.2 through the rest of 127/8, avoiding .0 and .255
+        // in each final octet. The loopback /8 is local-only on Windows/Linux.
+        let zero_based = index.saturating_sub(1);
+        let octet = (zero_based % 254) as u8 + 1;
+        let third = ((zero_based / 254) % 256) as u8;
+        let second = ((zero_based / (254 * 256)) % 256) as u8;
+        Ipv4Addr::new(127, second, third, octet)
+    })
+}
 static GLOBAL_DOWNLOAD: AtomicU64 = AtomicU64::new(0);
 pub static TOTAL_CONNECTIONS: AtomicU64 = AtomicU64::new(0);
 
@@ -92,10 +116,14 @@ pub fn handle_client(
     let conn_id = format!("#{}", total);
     let start_ts = SystemTime::now();
 
-    let peer = client
-        .peer_addr()
-        .map(|a| a.to_string())
-        .unwrap_or_else(|_| "unknown".to_string());
+    let peer_addr = client.peer_addr().ok();
+    let peer = peer_addr
+        .map(|address| address.to_string())
+        .unwrap_or_else(|| "unknown".to_string());
+    let source_ip = proxy_source_ip(
+        peer_addr.map(|address| address.ip()).unwrap_or(IpAddr::V4(Ipv4Addr::LOCALHOST))
+    );
+    logger.debug(&format!("[{}] ViaProxy client source address={}", conn_id, source_ip));
 
     logger.info(&format!(
         "[{}] {} {} | 活跃 {} | 累计 {}",
@@ -184,7 +212,7 @@ pub fn handle_client(
         t_port
     ));
 
-    let backend = match connect_with_retry(&t_host, t_port, &conn_id, &logger) {
+    let backend = match connect_with_retry(&t_host, t_port, &conn_id, &logger, source_ip) {
         Ok(s) => s,
         Err(e) => {
             logger.error(&format!(
@@ -226,22 +254,7 @@ pub fn handle_client(
             .unwrap_or_else(|_| "?".into())
     ));
 
-    let forwarded_handshake = if handshake.as_ref().is_some_and(|h| h.next_state == 3) {
-        let mut packet = hs_pkt.clone();
-        let Some(state_offset) = transfer_intention_offset(&packet) else {
-            logger.warn(&format!("[{}] 转服握手格式异常，拒绝转发", conn_id));
-            return;
-        };
-        if packet[state_offset] != 3 {
-            logger.warn(&format!("[{}] 转服握手意图编码异常，拒绝转发", conn_id));
-            return;
-        }
-        packet[state_offset] = 2;
-        logger.info(&format!("[{}] 强制转服：将握手意图 3 转换为普通登录意图 2", conn_id));
-        packet
-    } else {
-        hs_pkt.clone()
-    };
+    // Preserve Intent 3 so ViaProxy and Login-Hall can identify transfer reconnects.
 
     // 转发握手
     {
@@ -251,7 +264,7 @@ pub fn handle_client(
                 return;
             }
         };
-        if let Err(e) = write_packet(&mut bw, &forwarded_handshake) {
+        if let Err(e) = write_packet(&mut bw, &hs_pkt) {
             logger.warn(&format!("[{}] 握手转发失败: {}", conn_id, e));
             return;
         }
@@ -438,42 +451,12 @@ pub fn handle_client(
     ));
 }
 
-/// Finds the handshake intention byte after validating each VarInt and
-/// length boundary. The packet body starts with packet ID, protocol, host,
-/// port (two bytes), then intention.
-fn transfer_intention_offset(packet: &[u8]) -> Option<usize> {
-    let (packet_id, packet_id_len) = read_varint_slice(packet);
-    if packet_id != 0 || packet_id_len == 0 {
-        return None;
-    }
-
-    let protocol_offset = packet_id_len;
-    let (_, protocol_len) = read_varint_slice(packet.get(protocol_offset..)?);
-    if protocol_len == 0 {
-        return None;
-    }
-
-    let host_length_offset = protocol_offset.checked_add(protocol_len)?;
-    let (host_length, host_length_varint_bytes) =
-        read_varint_slice(packet.get(host_length_offset..)?);
-    if host_length <= 0 || host_length > 32_767 || host_length_varint_bytes == 0 {
-        return None;
-    }
-
-    let host_start = host_length_offset.checked_add(host_length_varint_bytes)?;
-    let host_end = host_start.checked_add(host_length as usize)?;
-    let intention_offset = host_end.checked_add(2)?;
-    if intention_offset >= packet.len() {
-        return None;
-    }
-    Some(intention_offset)
-}
-
 fn connect_with_retry(
     host: &str,
     port: u16,
     _conn_id: &str,
     logger: &Logger,
+    source_ip: Ipv4Addr,
 ) -> std::io::Result<TcpStream> {
     use std::net::ToSocketAddrs;
     let addr = format!("{}:{}", host, port);
@@ -488,9 +471,22 @@ fn connect_with_retry(
                 }
             };
         for sa in resolved {
-            match TcpStream::connect_timeout(&sa, Duration::from_secs(CONNECT_TIMEOUT_SECS)) {
-                Ok(s) => return Ok(s),
-                Err(e) => last_err = Some(e),
+            let socket = match Socket::new(Domain::IPV4, Type::STREAM, Some(Protocol::TCP)) {
+                Ok(socket) => socket,
+                Err(error) => {
+                    last_err = Some(error);
+                    continue;
+                }
+            };
+            let local = SockAddr::from(SocketAddr::new(IpAddr::V4(source_ip), 0));
+            if let Err(error) = socket.bind(&local) {
+                last_err = Some(error);
+                continue;
+            }
+            let remote = SockAddr::from(sa);
+            match socket.connect_timeout(&remote, Duration::from_secs(CONNECT_TIMEOUT_SECS)) {
+                Ok(()) => return Ok(socket.into()),
+                Err(error) => last_err = Some(error),
             }
         }
         if attempt < CONNECT_RETRY {
@@ -521,21 +517,13 @@ mod transfer_handshake_tests {
     }
 
     #[test]
-    fn locates_transfer_intention_after_varint_encoded_host() {
-        let host = b"localhost";
-        let mut packet = vec![0x00];
-        packet.extend(write_varint(774));
-        packet.extend(write_varint(host.len() as i32));
-        packet.extend_from_slice(host);
-        packet.extend_from_slice(&[0x63, 0xdd, 0x03]);
+    fn loopback_source_ip_is_stable_per_lan_peer_and_unique_between_peers() {
+        let first_peer = IpAddr::V4(Ipv4Addr::new(26, 1, 2, 3));
+        let second_peer = IpAddr::V4(Ipv4Addr::new(26, 1, 2, 4));
 
-        assert_eq!(transfer_intention_offset(&packet), Some(packet.len() - 1));
-    }
-
-    #[test]
-    fn rejects_truncated_or_non_handshake_payloads() {
-        assert_eq!(transfer_intention_offset(&[]), None);
-        assert_eq!(transfer_intention_offset(&[0x01, 0x00, 0x00, 0x00]), None);
-        assert_eq!(transfer_intention_offset(&[0x00, 0xFD, 0x05, 0x08, b'a']), None);
+        let first = proxy_source_ip(first_peer);
+        assert_eq!(first, proxy_source_ip(first_peer));
+        assert_ne!(first, proxy_source_ip(second_peer));
+        assert!(first.is_loopback());
     }
 }
