@@ -13,9 +13,16 @@ public final class NekoGateEvents {
     }
 
     /** The local TCP port used by the client to enter this proxy session; -1 when unavailable. */
-    public record PlayerJoin(Instant timestamp, NekoGateAPI.Player player, int entryPort) implements Event {
+    public record PlayerJoin(Instant timestamp, NekoGateAPI.Player player, int entryPort,
+                             String route) implements Event {
+        /** Retains source compatibility for extensions compiled against the three-field event. */
+        public PlayerJoin(Instant timestamp, NekoGateAPI.Player player, int entryPort) {
+            this(timestamp, player, entryPort, null);
+        }
         /** Retains source compatibility for extensions compiled against the original event. */
-        public PlayerJoin(Instant timestamp, NekoGateAPI.Player player) { this(timestamp, player, -1); }
+        public PlayerJoin(Instant timestamp, NekoGateAPI.Player player) {
+            this(timestamp, player, -1, null);
+        }
     }
     public record PlayerQuit(Instant timestamp, NekoGateAPI.Player player) implements Event { }
     public record Chat(Instant timestamp, NekoGateAPI.Player player, String message) implements Event { }

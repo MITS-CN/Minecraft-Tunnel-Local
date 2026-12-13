@@ -1,6 +1,7 @@
 package cn.mits.nekogate;
 
 import io.netty.buffer.ByteBuf;
+import io.netty.util.AttributeKey;
 import io.netty.buffer.ByteBufInputStream;
 import io.netty.buffer.Unpooled;
 import com.viaversion.nbt.io.TagRegistry;
@@ -52,6 +53,7 @@ final class PlayerActivityPacketHandler extends PacketHandler {
     private final PlayerActivityLogger logger;
     private final NekoGateApiImpl extensionApi;
     private final int entryPort;
+    private final String connectionRoute;
     private final Map<String, String> backendPlayerNames = new ConcurrentHashMap<>();
     private final Map<String, Integer> backendEntityIds = new ConcurrentHashMap<>();
     private final Map<Integer, String> backendEntityNames = new ConcurrentHashMap<>();
@@ -83,6 +85,8 @@ final class PlayerActivityPacketHandler extends PacketHandler {
         this.extensionApi = extensionApi;
         var handshake = connection.getClientHandshakeAddress();
         this.entryPort = handshake == null ? -1 : handshake.getPort();
+        this.connectionRoute = connection.getC2P()
+                .attr(AttributeKey.<String>valueOf("login-hall-connection-route")).get();
         if (this.extensionApi != null) this.extensionApi.openAuthSession(this.authSessionId);
         ACTIVE_HANDLERS.add(this);
     }
@@ -217,7 +221,7 @@ final class PlayerActivityPacketHandler extends PacketHandler {
                 this.joinedAt = Instant.now();
                 logLoginDiagnostic("LOGIN_ACCEPTED", "both directions entered PLAY; packets=" + this.loginDiagnosticPackets
                         + " bytes=" + this.loginDiagnosticBytes);
-                publish(new NekoGateEvents.PlayerJoin(Instant.now(), apiPlayer(), this.entryPort));
+                publish(new NekoGateEvents.PlayerJoin(Instant.now(), apiPlayer(), this.entryPort, this.connectionRoute));
                 logJoinIfReady();
             }
         }
