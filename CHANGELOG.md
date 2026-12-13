@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Fixed
+- Preserve Minecraft Transfer handshake intent through the Rust relay so Login-Hall can route transfer reconnects on a single public port.
+- Give each distinct LAN peer a stable loopback source address toward ViaProxy, preventing its IP-keyed temporary transfer redirects from colliding across LAN clients.
+- Clarify that Login-Hall same-port mode does not require the optional second game listener.
+
 ### Added
 - Add optional Login-Hall entry routing. The second TCP listener is disabled by default and is enabled explicitly with `--game-listen`; installations without Login-Hall keep the original single-listener behavior.
 
