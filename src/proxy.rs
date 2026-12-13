@@ -13,7 +13,7 @@ use crate::protocol::ProtocolStateProfile;
 use crate::util::*;
 
 static GLOBAL_UPLOAD: AtomicU64 = AtomicU64::new(0);
-static NEXT_PROXY_SOURCE_IP: AtomicU64 = AtomicU64::new(1);
+static NEXT_PROXY_SOURCE_IP: AtomicU64 = AtomicU64::new(2);
 static PROXY_SOURCE_IPS: OnceLock<Mutex<HashMap<IpAddr, Ipv4Addr>>> = OnceLock::new();
 
 /// ViaProxy's TransferDataHolder correlates a pending transfer by the peer IP
