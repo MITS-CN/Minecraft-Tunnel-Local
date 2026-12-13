@@ -373,7 +373,7 @@ fn main() {
         listeners.push(game_listener);
     } else {
         logger.info(&format!("单入口模式：{}:{}（未启用 --game-listen）", l_host, l_port));
-        logger.warn("若安装了 Login-Hall，/ng start 需要额外的游戏入口；请启用 --game-listen，并将 lobby.properties 的 entry.game-port 设为相同端口。");
+        logger.info("Login-Hall 同端口模式可通过 Transfer 重定向进入正式服，无需额外游戏监听端口；双端口部署才需要 --game-listen。");
     }
     logger.info(&util::pick_text(&logger.texts().ready_msgs));
 
