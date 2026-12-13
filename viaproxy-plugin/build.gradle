@@ -81,7 +81,7 @@ jar {
 
 tasks.register('apiJar', Jar) {
     archiveBaseName = 'nekogate-api'
-    archiveVersion = '1.6.0'
+    archiveVersion = '1.7.0'
     from sourceSets.api.output
 }
 
@@ -102,7 +102,7 @@ publishing {
         nekogateApi(MavenPublication) {
             groupId = 'cn.mits'
             artifactId = 'nekogate-api'
-            version = '1.6.0'
+            version = '1.7.0'
             artifact tasks.named('apiJar')
         }
     }
