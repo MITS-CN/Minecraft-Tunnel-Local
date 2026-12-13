@@ -526,4 +526,23 @@ mod transfer_handshake_tests {
         assert_ne!(first, proxy_source_ip(second_peer));
         assert!(first.is_loopback());
     }
+
+    #[test]
+    fn loopback_alias_can_connect_to_the_local_viaproxy_listener() {
+        use std::net::TcpListener;
+
+        let listener = TcpListener::bind(("127.0.0.1", 0)).expect("bind local listener");
+        let source_ip = Ipv4Addr::new(127, 0, 0, 250);
+        let socket = Socket::new(Domain::IPV4, Type::STREAM, Some(Protocol::TCP))
+            .expect("create source-bound socket");
+        socket.bind(&SockAddr::from(SocketAddr::new(IpAddr::V4(source_ip), 0)))
+            .expect("bind loopback source alias");
+        socket.connect_timeout(
+            &SockAddr::from(listener.local_addr().expect("listener address")),
+            Duration::from_secs(1),
+        ).expect("connect from loopback source alias");
+
+        let (_stream, peer) = listener.accept().expect("accept local connection");
+        assert_eq!(peer.ip(), IpAddr::V4(source_ip));
+    }
 }
