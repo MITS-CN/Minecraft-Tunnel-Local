@@ -64,6 +64,7 @@ fn parse_args() -> Args {
         match args[i].as_str() {
             "--listen" if i + 1 < args.len() => { a.listen = args[i + 1].clone(); i += 2; }
             "--game-listen" if i + 1 < args.len() => { a.game_listen = Some(args[i + 1].clone()); i += 2; }
+            "--no-game-listen" => { a.game_listen = None; i += 1; }
             "--target" if i + 1 < args.len() => { a.target = Some(args[i + 1].clone()); i += 2; }
             "--motd" if i + 1 < args.len() => { a.motd = args[i + 1].clone(); i += 2; }
             "--lan-ip" if i + 1 < args.len() => { a.lan_ip = Some(args[i + 1].clone()); i += 2; }
