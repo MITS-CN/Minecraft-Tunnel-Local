@@ -5,7 +5,8 @@
 - Rust stable toolchain
 - JDK 17 or newer for the base NekoProxy/NekoGate build
 - JDK 25 or newer only if you also install the optional Login-Hall plugin
-- ViaProxy 3.5.0 JAR named `ViaProxy.jar` in the repository root
+- PowerShell on Windows, or Python 3.7+ on Linux/macOS for the ViaProxy updater
+- Internet access to GitHub Releases on first launch (or an existing runtime JAR)
 - The sibling `ViaProxy-CommandAPI` repository, built before NekoGate
 
 ## Prepare dependencies
@@ -30,7 +31,13 @@ Copy-Item ..\\ViaProxy-CommandAPI\\build\\libs\\ViaProxy-CommandAPI-0.1.0-SNAPSH
 
 The CommandAPI repository currently uses its `main` branch. Build it before building NekoGate; the plugin build checks for the compile-time JAR and reports a direct setup error if it is missing.
 
-Place the ViaProxy 3.5.0 distribution at `./ViaProxy.jar`. The current startup path uses the local JAR and does not automatically download or update ViaProxy. The old updater scripts are not part of startup.
+The NekoGate plugin compiles against the official ViaProxy **3.5.1** API. The runtime ViaProxy JAR is not stored in this repository.
+
+At startup, NekoProxy checks the latest stable release from the official [ViaProxy GitHub Releases](https://github.com/ViaVersion/ViaProxy/releases). On first launch it downloads the Java 17+ JAR into the runtime directory as `ViaProxy.jar`; later launches check for updates, cached for 24 hours.
+
+The updater verifies the GitHub-provided SHA-256 digest, file size, and ViaProxy main class before installation. It backs up an existing JAR before replacement and retains the previous JAR if an update fails. If no valid JAR exists, startup stops with an actionable error.
+
+Set `NEKOGATE_DISABLE_VIAPROXY_AUTO_UPDATE=1` to disable update checks. When disabled, a valid `ViaProxy.jar` must already exist in the runtime directory.
 
 ## Build and run
 
