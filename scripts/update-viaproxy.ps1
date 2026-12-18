@@ -16,6 +16,103 @@ $Headers = @{
     'Accept' = 'application/vnd.github+json'
 }
 
+
+
+function Invoke-ParallelDownload {
+    param([string]$Url, [string]$Destination, [long]$ExpectedSize)
+
+    $probe = [System.Net.HttpWebRequest]::Create([Uri]$Url)
+    $probe.Method = 'GET'
+    $probe.UserAgent = $Headers['User-Agent']
+    $probe.AddRange(0, 0)
+    $probe.Timeout = 30000
+    $probeResponse = $null
+    try {
+        $probeResponse = $probe.GetResponse()
+        if ([int]$probeResponse.StatusCode -ne 206 -or -not $probeResponse.Headers['Content-Range']) {
+            $stream = $probeResponse.GetResponseStream()
+            $output = [System.IO.File]::Create($Destination)
+            try { $stream.CopyTo($output) } finally { $output.Dispose(); $stream.Dispose() }
+            return
+        }
+        if ($probeResponse.Headers['Content-Range'] -notmatch '^bytes 0-0/(\d+)$') {
+            throw "无效的 Content-Range: $($probeResponse.Headers['Content-Range'])"
+        }
+        $total = [long]$Matches[1]
+    } finally {
+        if ($probeResponse) { $probeResponse.Dispose() }
+    }
+
+    if ($total -le 0 -or ($ExpectedSize -gt 0 -and $total -ne $ExpectedSize)) {
+        throw "Range 探测文件大小异常：$total"
+    }
+
+    $workers = 4
+    $chunkSize = [long][Math]::Ceiling($total / [double]$workers)
+    $jobs = @()
+    $parts = @()
+    try {
+        Write-Host "[ViaProxy] 启用 $workers 路并行下载..."
+        for ($i = 0; $i -lt $workers; $i++) {
+            $start = [long]($i * $chunkSize)
+            if ($start -ge $total) { continue }
+            $end = [Math]::Min($total - 1, $start + $chunkSize - 1)
+            $part = "$Destination.part$i"
+            $parts += $part
+            $jobs += Start-Job -ArgumentList $Url, $start, $end, $part, $Headers['User-Agent'] -ScriptBlock {
+                param($DownloadUrl, $RangeStart, $RangeEnd, $PartPath, $Agent)
+                $request = [System.Net.HttpWebRequest]::Create([Uri]$DownloadUrl)
+                $request.Method = 'GET'
+                $request.UserAgent = $Agent
+                $request.AddRange([long]$RangeStart, [long]$RangeEnd)
+                $request.Timeout = 30000
+                $request.ReadWriteTimeout = 120000
+                $response = $null
+                try {
+                    $response = $request.GetResponse()
+                    if ([int]$response.StatusCode -ne 206) { throw "Range 响应不是 HTTP 206" }
+                    $expected = [long]$RangeEnd - [long]$RangeStart + 1
+                    if ($response.ContentLength -ne $expected) { throw "分片长度不匹配" }
+                    $input = $response.GetResponseStream()
+                    $output = [System.IO.File]::Create($PartPath)
+                    try { $input.CopyTo($output) } finally { $output.Dispose(); $input.Dispose() }
+                    if ((Get-Item -LiteralPath $PartPath).Length -ne $expected) { throw "分片下载不完整" }
+                } finally {
+                    if ($response) { $response.Dispose() }
+                }
+            }
+        }
+
+        $jobs | Wait-Job | Out-Null
+        foreach ($job in $jobs) {
+            if ($job.State -ne 'Completed') {
+                $details = Receive-Job -Job $job 2>&1 | Out-String
+                throw "并行下载分片失败：$details"
+            }
+            Receive-Job -Job $job | Out-Null
+        }
+
+        $output = [System.IO.File]::Create($Destination)
+        try {
+            foreach ($part in $parts) {
+                $input = [System.IO.File]::OpenRead($part)
+                try { $input.CopyTo($output) } finally { $input.Dispose() }
+            }
+        } finally { $output.Dispose() }
+        if ((Get-Item -LiteralPath $Destination).Length -ne $total) {
+            throw '合并后的文件长度不匹配。'
+        }
+    } finally {
+        if ($jobs.Count -gt 0) {
+            $jobs | Remove-Job -Force -ErrorAction SilentlyContinue
+        }
+        foreach ($part in $parts) {
+            Remove-Item -LiteralPath $part -Force -ErrorAction SilentlyContinue
+        }
+    }
+}
+
+
 try {
     if ((Test-Path $TargetPath -PathType Leaf) -and (Test-Path $StatePath -PathType Leaf)) {
         try {

@@ -8,6 +8,7 @@ import os
 import re
 import shutil
 import sys
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import tempfile
 import urllib.request
 import zipfile
@@ -26,13 +27,68 @@ def get_json(url):
         return json.load(response)
 
 
-def download(url, destination):
-    request = urllib.request.Request(
-        url, headers={"User-Agent": API_HEADERS["User-Agent"]}
+def download(url, destination, expected_size):
+    """Download with four HTTP Range workers; fall back if Range is unsupported."""
+    probe = urllib.request.Request(
+        url, headers={"User-Agent": API_HEADERS["User-Agent"], "Range": "bytes=0-0"}
     )
-    with urllib.request.urlopen(request, timeout=120) as response:
+    with urllib.request.urlopen(probe, timeout=30) as response:
+        content_range = response.headers.get("Content-Range", "")
+        if response.status != 206 or not content_range.startswith("bytes 0-0/"):
+            with open(destination, "wb") as output:
+                shutil.copyfileobj(response, output)
+            return
+        total = int(content_range.rsplit("/", 1)[1])
+
+    if total <= 0 or (expected_size and total != int(expected_size)):
+        raise RuntimeError(f"Range 探测得到的文件大小异常：{total}")
+
+    workers = 4
+    chunk_size = (total + workers - 1) // workers
+    parts = [Path(str(destination) + f".part{i}") for i in range(workers)]
+
+    def fetch_part(index):
+        start = index * chunk_size
+        end = min(total - 1, start + chunk_size - 1)
+        if start >= total:
+            return
+        request = urllib.request.Request(
+            url,
+            headers={
+                "User-Agent": API_HEADERS["User-Agent"],
+                "Range": f"bytes={start}-{end}",
+            },
+        )
+        with urllib.request.urlopen(request, timeout=120) as response:
+            if response.status != 206:
+                raise RuntimeError(f"分片 {index} 未收到 HTTP 206")
+            expected = end - start + 1
+            data = response.read()
+            if len(data) != expected:
+                raise RuntimeError(
+                    f"分片 {index} 长度不匹配：期望 {expected}，实际 {len(data)}"
+                )
+            parts[index].write_bytes(data)
+
+    try:
+        print(f"[ViaProxy] 启用 {workers} 路并行下载...")
+        with ThreadPoolExecutor(max_workers=workers) as executor:
+            futures = [executor.submit(fetch_part, i) for i in range(workers)]
+            for future in as_completed(futures):
+                future.result()
         with open(destination, "wb") as output:
-            shutil.copyfileobj(response, output)
+            for index, part in enumerate(parts):
+                if index * chunk_size >= total:
+                    continue
+                with open(part, "rb") as source:
+                    shutil.copyfileobj(source, output)
+    except Exception:
+        for part in parts:
+            part.unlink(missing_ok=True)
+        raise
+    finally:
+        for part in parts:
+            part.unlink(missing_ok=True)
 
 
 def read_state(state_path):
@@ -107,7 +163,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="nekoproxy-viaproxy-") as temp_dir:
         staged = Path(temp_dir) / asset["name"]
         print(f"[ViaProxy] 正在下载 {asset['name']}...")
-        download(asset["browser_download_url"], staged)
+        download(asset["browser_download_url"], staged, asset.get("size"))
 
         if asset.get("size") and staged.stat().st_size != int(asset["size"]):
             raise RuntimeError(
