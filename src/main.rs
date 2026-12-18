@@ -41,6 +41,7 @@ struct Args {
     no_broadcast: bool,
     log_level: String,
     viaproxy_port: u16,
+    force_transfer: bool,
 }
 
 fn parse_args() -> Args {
@@ -57,6 +58,7 @@ fn parse_args() -> Args {
         no_broadcast: false,
         log_level: "INFO".to_string(),
         viaproxy_port: 25568, // ViaProxy 默认监听端口
+        force_transfer: true,
     };
 
     let mut i = 1;
@@ -71,6 +73,12 @@ fn parse_args() -> Args {
             "--no-broadcast" => { a.no_broadcast = true; i += 1; }
             "--log-level" if i + 1 < args.len() => { a.log_level = args[i + 1].clone(); i += 2; }
             "--viaproxy-port" if i + 1 < args.len() => { a.viaproxy_port = args[i + 1].parse().unwrap_or(25568); i += 2; }
+            "--force-transfer" if i + 1 < args.len() && matches!(args[i + 1].to_ascii_lowercase().as_str(), "true" | "false") => {
+                a.force_transfer = args[i + 1].eq_ignore_ascii_case("true");
+                i += 2;
+            }
+            "--force-transfer" => { a.force_transfer = true; i += 1; }
+            "--no-force-transfer" => { a.force_transfer = false; i += 1; }
             arg if !arg.starts_with("--") => { a.target = Some(arg.to_string()); i += 1; }
             _ => i += 1,
         }
@@ -186,6 +194,7 @@ fn main() {
         util::level_name(util::level_from_str(&a.log_level))
     ));
     logger.info(&format!("日志文件 {}", log_file.display()));
+    logger.info(&format!("强制转服 Intent 3 → 2: {}", if a.force_transfer { "开启" } else { "关闭" }));
     logger.info(&format!("数据目录 {}", data_dir.display()));
     if let Some(game_listen) = &a.game_listen {
         logger.info(&format!("大厅入口监听 {}:{}；可选游戏入口监听 {} -> 正式服 {}:{}", l_host, l_port, game_listen, t_host, t_port));
@@ -445,6 +454,7 @@ fn main() {
                     let players = players.clone();
                     let worker_logger = logger.clone();
                     let error_logger = logger.clone();
+                    let force_transfer = a.force_transfer;
                     let spawn_result = std::thread::Builder::new()
                         .name(format!("nekoproxy-client-{}", client_addr))
                         .stack_size(512 * 1024)
@@ -456,6 +466,7 @@ fn main() {
                                 players,
                                 worker_logger,
                                 permit,
+                                force_transfer,
                             );
                         });
                     if let Err(error) = spawn_result {
