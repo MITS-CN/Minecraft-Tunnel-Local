@@ -138,7 +138,8 @@ fn main() {
     // Normalize the process working directory once so Rust paths, Java/ViaProxy,
     // Gradle scripts, plugin data, logs, and Unix IPC all resolve from one root.
     let cwd = runtime_dir.clone();
-    let base_dir = runtime_dir;
+    // Keep the runtime path available for updater and ViaProxy process paths.
+    let base_dir = cwd.clone();
 
     // Cargo places the executable under target/<profile>, but runtime assets
     // live in the project working directory. Prefer the working directory
