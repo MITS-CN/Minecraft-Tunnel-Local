@@ -116,32 +116,41 @@ tasks.register('downloadViaProxyApi') {
                     }
                     def pool = java.util.concurrent.Executors.newFixedThreadPool(workers)
                     try {
-                        def futures = (0..<workers).collect { index ->
-                            pool.submit({
-                                long start = index * chunkSize
-                                if (start >= total) return
-                                long end = Math.min(total - 1, start + chunkSize - 1)
-                                def request = openRequest(start, end)
-                                try {
-                                    if (request.responseCode != 206) {
-                                        throw new GradleException("Range request ${index} was not honored")
-                                    }
-                                    long expected = end - start + 1
-                                    if (request.getContentLengthLong() != expected) {
-                                        throw new GradleException("Range ${index} length mismatch")
-                                    }
-                                    request.inputStream.withCloseable { input ->
-                                        parts[index].withOutputStream { output ->
-                                            input.transferTo(output)
+                        def futures = []
+                        for (int index = 0; index < workers; index++) {
+                            final int partIndex = index
+                            final long rangeStart = partIndex * chunkSize
+                            if (rangeStart >= total) continue
+                            final long rangeEnd = Math.min(total - 1, rangeStart + chunkSize - 1)
+                            def task = new java.util.concurrent.FutureTask(
+                                    new java.util.concurrent.Callable() {
+                                        Object call() {
+                                            def request = openRequest(rangeStart, rangeEnd)
+                                            try {
+                                                if (request.responseCode != 206) {
+                                                    throw new GradleException("Range request ${partIndex} was not honored")
+                                                }
+                                                long expected = rangeEnd - rangeStart + 1
+                                                if (request.getContentLengthLong() != expected) {
+                                                    throw new GradleException("Range ${partIndex} length mismatch")
+                                                }
+                                                request.inputStream.withCloseable { input ->
+                                                    parts[partIndex].withOutputStream { output ->
+                                                        input.transferTo(output)
+                                                    }
+                                                }
+                                                if (parts[partIndex].length() != expected) {
+                                                    throw new GradleException("Range ${partIndex} truncated")
+                                                }
+                                            } finally {
+                                                request.disconnect()
+                                            }
+                                            return null
                                         }
                                     }
-                                    if (parts[index].length() != expected) {
-                                        throw new GradleException("Range ${index} truncated")
-                                    }
-                                } finally {
-                                    request.disconnect()
-                                }
-                            } as java.util.concurrent.Callable)
+                            )
+                            futures.add(task)
+                            pool.execute(task)
                         }
                         futures.each { it.get() }
                         staged.withOutputStream { output ->
