@@ -83,7 +83,9 @@ tasks.register('downloadViaProxyApi') {
         staged.delete()
         logger.lifecycle("Downloading official ViaProxy ${viaProxyVersion} compile API...")
         try {
-            def openRequest = { long start, long end ->
+            def openRequest = { startValue, endValue ->
+                long start = (long) startValue
+                long end = (long) endValue
                 def request = (java.net.HttpURLConnection) new URL(viaProxyReleaseUrl).openConnection()
                 request.connectTimeout = 30000
                 request.readTimeout = 120000
