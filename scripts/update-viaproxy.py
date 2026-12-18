@@ -43,7 +43,7 @@ def download(url, destination, expected_size):
     if total <= 0 or (expected_size and total != int(expected_size)):
         raise RuntimeError(f"Range 探测得到的文件大小异常：{total}")
 
-    workers = 4
+    workers = 32
     chunk_size = (total + workers - 1) // workers
     parts = [Path(str(destination) + f".part{i}") for i in range(workers)]
 

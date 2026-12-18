@@ -5,6 +5,8 @@
 
 $ErrorActionPreference = 'Stop'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+# .NET Framework defaults to only two concurrent connections per host.
+[Net.ServicePointManager]::DefaultConnectionLimit = 64
 $Repository = 'ViaVersion/ViaProxy'
 $MinimumReleaseVersion = [version]'3.5.1'
 $TargetPath = [System.IO.Path]::GetFullPath($TargetPath)
@@ -47,19 +49,24 @@ function Invoke-ParallelDownload {
         throw "Range 探测文件大小异常：$total"
     }
 
-    $workers = 4
+    $workers = 32
     $chunkSize = [long][Math]::Ceiling($total / [double]$workers)
-    $jobs = @()
+    $pool = [RunspaceFactory]::CreateRunspacePool(1, $workers)
+    $pool.Open()
+    $tasks = @()
     $parts = @()
     try {
-        Write-Host "[ViaProxy] 启用 $workers 路并行下载..."
+        Write-Host "[ViaProxy] 启用 $workers 路并行下载（Runspace 线程池）..."
         for ($i = 0; $i -lt $workers; $i++) {
             $start = [long]($i * $chunkSize)
             if ($start -ge $total) { continue }
             $end = [Math]::Min($total - 1, $start + $chunkSize - 1)
             $part = "$Destination.part$i"
             $parts += $part
-            $jobs += Start-Job -ArgumentList $Url, $start, $end, $part, $Headers['User-Agent'] -ScriptBlock {
+
+            $worker = [PowerShell]::Create()
+            $worker.RunspacePool = $pool
+            [void]$worker.AddScript({
                 param($DownloadUrl, $RangeStart, $RangeEnd, $PartPath, $Agent)
                 $request = [System.Net.HttpWebRequest]::Create([Uri]$DownloadUrl)
                 $request.Method = 'GET'
@@ -80,16 +87,20 @@ function Invoke-ParallelDownload {
                 } finally {
                     if ($response) { $response.Dispose() }
                 }
-            }
+            }).AddArgument($Url).AddArgument($start).AddArgument($end).AddArgument($part).AddArgument($Headers['User-Agent'])
+            $handle = $worker.BeginInvoke()
+            $tasks += [pscustomobject]@{ PowerShell = $worker; Handle = $handle; Part = $part }
         }
 
-        $jobs | Wait-Job | Out-Null
-        foreach ($job in $jobs) {
-            if ($job.State -ne 'Completed') {
-                $details = Receive-Job -Job $job 2>&1 | Out-String
-                throw "并行下载分片失败：$details"
+        foreach ($task in $tasks) {
+            try {
+                $null = $task.PowerShell.EndInvoke($task.Handle)
+                if ($task.PowerShell.HadErrors) {
+                    throw ($task.PowerShell.Streams.Error | Out-String)
+                }
+            } finally {
+                $task.PowerShell.Dispose()
             }
-            Receive-Job -Job $job | Out-Null
         }
 
         $output = [System.IO.File]::Create($Destination)
@@ -103,9 +114,11 @@ function Invoke-ParallelDownload {
             throw '合并后的文件长度不匹配。'
         }
     } finally {
-        if ($jobs.Count -gt 0) {
-            $jobs | Remove-Job -Force -ErrorAction SilentlyContinue
+        foreach ($task in $tasks) {
+            if ($task.PowerShell) { $task.PowerShell.Dispose() }
         }
+        $pool.Close()
+        $pool.Dispose()
         foreach ($part in $parts) {
             Remove-Item -LiteralPath $part -Force -ErrorAction SilentlyContinue
         }
@@ -164,77 +177,15 @@ try {
     New-Item -ItemType Directory -Force -Path $TempRoot | Out-Null
     $jarPath = Join-Path $TempRoot $asset.name
     Write-Host "[ViaProxy] 正在下载 $($asset.name)..."
-    # Stream the release asset with HttpWebRequest: this avoids the fragile
-    # Windows PowerShell 5.1 Invoke-WebRequest parser and exposes download progress.
     $downloadSucceeded = $false
     $lastDownloadError = $null
     for ($attempt = 1; $attempt -le 3 -and -not $downloadSucceeded; $attempt++) {
-        $response = $null
-        $inputStream = $null
-        $outputStream = $null
         try {
-            $request = [System.Net.HttpWebRequest]::Create([Uri]$asset.browser_download_url)
-            $request.Method = 'GET'
-            $request.UserAgent = $Headers['User-Agent']
-            $request.AllowAutoRedirect = $true
-            $request.Timeout = 30000
-            $request.ReadWriteTimeout = 30000
-
-            $response = $request.GetResponse()
-            $totalBytes = $response.ContentLength
-            $inputStream = $response.GetResponseStream()
-            $outputStream = [System.IO.File]::Create($jarPath)
-            $buffer = New-Object byte[] (64 * 1024)
-            $downloadedBytes = [long]0
-            $lastProgressUpdate = [DateTime]::UtcNow
-
-            if ($totalBytes -gt 0) {
-                Write-Progress -Activity "[ViaProxy] 下载 $($asset.name)" -Status '准备下载...' -PercentComplete 0
-            } else {
-                Write-Progress -Activity "[ViaProxy] 下载 $($asset.name)" -Status '正在下载（服务器未提供文件总大小）...'
-            }
-
-            while (($bytesRead = $inputStream.Read($buffer, 0, $buffer.Length)) -gt 0) {
-                $outputStream.Write($buffer, 0, $bytesRead)
-                $downloadedBytes += $bytesRead
-
-                if ((([DateTime]::UtcNow - $lastProgressUpdate).TotalMilliseconds -ge 150) -or ($totalBytes -gt 0 -and $downloadedBytes -ge $totalBytes)) {
-                    $downloadedMb = $downloadedBytes / 1MB
-                    if ($totalBytes -gt 0) {
-                        $totalMb = $totalBytes / 1MB
-                        $percent = [int][Math]::Min(100, [Math]::Floor(($downloadedBytes * 100.0) / $totalBytes))
-                        Write-Progress -Activity "[ViaProxy] 下载 $($asset.name)" -Status ('{0:N1} / {1:N1} MB' -f $downloadedMb, $totalMb) -PercentComplete $percent
-                    } else {
-                        Write-Progress -Activity "[ViaProxy] 下载 $($asset.name)" -Status ('已下载 {0:N1} MB' -f $downloadedMb)
-                    }
-                    $lastProgressUpdate = [DateTime]::UtcNow
-                }
-            }
-
-            $outputStream.Flush()
-            $outputStream.Dispose()
-            $outputStream = $null
-            $inputStream.Dispose()
-            $inputStream = $null
-            $response.Dispose()
-            $response = $null
-
-            if (-not (Test-Path $jarPath -PathType Leaf)) {
-                throw '下载请求结束，但目标文件不存在。'
-            }
-
+            Invoke-ParallelDownload -Url $asset.browser_download_url -Destination $jarPath -ExpectedSize ([long]$asset.size)
             $downloadedSize = (Get-Item -LiteralPath $jarPath).Length
-            if ($downloadedSize -le 0) {
-                throw '下载的 ViaProxy JAR 是空文件。'
-            }
+            if ($downloadedSize -le 0) { throw '下载的 ViaProxy JAR 是空文件。' }
             if ($asset.size -and $downloadedSize -ne [long]$asset.size) {
                 throw "下载文件大小不匹配：期望 $($asset.size) 字节，实际 $downloadedSize 字节。"
-            }
-
-            if ($totalBytes -gt 0) {
-                Write-Progress -Activity "[ViaProxy] 下载 $($asset.name)" -Status ('{0:N1} / {1:N1} MB' -f ($downloadedSize / 1MB), ($totalBytes / 1MB)) -PercentComplete 100
-            } else {
-                Write-Progress -Activity "[ViaProxy] 下载 $($asset.name)" -Status ('已下载 {0:N1} MB' -f ($downloadedSize / 1MB))
             }
             $downloadSucceeded = $true
         } catch {
@@ -244,14 +195,8 @@ try {
                 Write-Warning "[ViaProxy] 下载失败（第 $attempt 次），3 秒后重试：$($_.Exception.Message)"
                 Start-Sleep -Seconds 3
             }
-        } finally {
-            Write-Progress -Activity "[ViaProxy] 下载 $($asset.name)" -Completed
-            if ($outputStream) { $outputStream.Dispose() }
-            if ($inputStream) { $inputStream.Dispose() }
-            if ($response) { $response.Dispose() }
         }
     }
-
     if (-not $downloadSucceeded) {
         throw "ViaProxy JAR 下载失败，已重试 3 次。最后错误：$($lastDownloadError.Exception.Message)"
     }

@@ -111,7 +111,7 @@ tasks.register('downloadViaProxyApi') {
                     }
                     long total = Long.parseLong(matcher.group(1))
                     probe.inputStream.close()
-                    int workers = 4
+                    int workers = 32
                     long chunkSize = (total + workers - 1) / workers
                     def parts = (0..<workers).collect { index ->
                         new File(staged.parentFile, staged.name + ".part" + index)
