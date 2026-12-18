@@ -180,6 +180,39 @@ pub fn parse_handshake(data: &[u8]) -> Option<Handshake> {
     })
 }
 
+/// Rewrite a Minecraft Transfer handshake (Intent 3) to a normal Login
+/// handshake (Intent 2). All other handshake fields are preserved.
+pub fn rewrite_transfer_intention(data: &[u8]) -> Option<Vec<u8>> {
+    let handshake = parse_handshake(data)?;
+    if handshake.next_state != 3 {
+        return None;
+    }
+
+    let host = handshake.host.as_bytes();
+    let mut rewritten = Vec::with_capacity(data.len());
+    rewritten.extend_from_slice(&write_varint(0));
+    rewritten.extend_from_slice(&write_varint(handshake.protocol));
+    rewritten.extend_from_slice(&write_varint(host.len() as i32));
+    rewritten.extend_from_slice(host);
+    rewritten.extend_from_slice(&handshake.port.to_be_bytes());
+    rewritten.extend_from_slice(&write_varint(2));
+    Some(rewritten)
+}
+
+/// Apply the configured policy to a Transfer handshake. With the option
+/// disabled, the original packet payload is returned byte-for-byte unchanged.
+pub fn prepare_transfer_intention(data: &[u8], force_transfer: bool) -> Option<Vec<u8>> {
+    let handshake = parse_handshake(data)?;
+    if handshake.next_state != 3 {
+        return None;
+    }
+    if force_transfer {
+        rewrite_transfer_intention(data)
+    } else {
+        Some(data.to_vec())
+    }
+}
+
 pub fn next_state_name(ns: i32) -> &'static str {
     match ns {
         1 => "状态查询",
@@ -260,6 +293,25 @@ mod handshake_tests {
         let handshake = parse_handshake(&payload).expect("valid transfer handshake");
         assert_eq!(handshake.next_state, 3);
         assert_eq!(next_state_name(handshake.next_state), "转服");
+    }
+
+    #[test]
+    fn force_transfer_option_controls_intent_rewrite() {
+        let transfer = [
+            0x00, 0x86, 0x06, 0x09, b'l', b'o', b'c', b'a', b'l', b'h', b'o', b's', b't',
+            0x63, 0xDD, 0x03,
+        ];
+
+        let forced = prepare_transfer_intention(&transfer, true).expect("forced transfer");
+        let forced_handshake = parse_handshake(&forced).expect("rewritten login handshake");
+        assert_eq!(forced_handshake.next_state, 2);
+        assert_eq!(forced_handshake.protocol, 774);
+        assert_eq!(forced_handshake.host, "localhost");
+        assert_eq!(forced_handshake.port, 25565);
+
+        let passthrough = prepare_transfer_intention(&transfer, false).expect("passthrough transfer");
+        assert_eq!(passthrough, transfer);
+        assert_eq!(parse_handshake(&passthrough).expect("original transfer").next_state, 3);
     }
 
     #[test]
