@@ -7,6 +7,12 @@ plugins {
 group = 'cn.mits'
 version = '1.1.0'
 
+def viaProxyVersion = '3.5.1'
+def viaProxyReleaseUrl = "https://github.com/ViaVersion/ViaProxy/releases/download/v${viaProxyVersion}/ViaProxy-${viaProxyVersion}.jar"
+def viaProxyReleaseSha256 = 'd2e5a69bea90e3b5d9e1c8be182070f9af22b008d1ba2ddae998bd3961be660c'
+def viaProxyApiJar = layout.buildDirectory.file("deps/ViaProxy-${viaProxyVersion}.jar").get().asFile
+
+
 // Compile against Java 17 APIs without requiring a separate JDK 17 toolchain.
 repositories {
     mavenCentral()
@@ -30,9 +36,9 @@ sourceSets {
 }
 
 dependencies {
-    apiCompileOnly('net.raphimc:ViaProxy:3.5.0') { transitive = false }
+    apiCompileOnly files(viaProxyApiJar)
     // ViaProxy supplies the runtime API; it must not be bundled into the plugin.
-    compileOnly('net.raphimc:ViaProxy:3.5.0') { transitive = false }
+    compileOnly files(viaProxyApiJar)
     // Loaded by ViaProxy as a declared plugin dependency; do not shade it into NekoGate.
     compileOnly files(commandApiJar)
     // Bundle SQLite JDBC and Bouncy Castle for the standalone NekoGate plugin.
@@ -42,7 +48,62 @@ dependencies {
     implementation('net.java.dev.jna:jna-platform:5.18.1')
     testImplementation('org.junit.jupiter:junit-jupiter:5.11.4')
     testRuntimeOnly('org.junit.platform:junit-platform-launcher:1.11.4')
-    testImplementation('net.raphimc:ViaProxy:3.5.0') { transitive = false }
+    testImplementation files(viaProxyApiJar)
+}
+
+tasks.register('downloadViaProxyApi') {
+    outputs.file(viaProxyApiJar)
+    // Re-verify the cached binary on every build; existence alone is not enough.
+    outputs.upToDateWhen { false }
+    doLast {
+        def validJar = { File file ->
+            if (!file.isFile()) return false
+            def digest = java.security.MessageDigest.getInstance('SHA-256')
+            file.withInputStream { input ->
+                byte[] buffer = new byte[1024 * 1024]
+                int count
+                while ((count = input.read(buffer)) != -1) digest.update(buffer, 0, count)
+            }
+            if (digest.digest().encodeHex().toString() != viaProxyReleaseSha256) return false
+            def zip = new java.util.zip.ZipFile(file)
+            try {
+                return zip.getEntry('net/raphimc/viaproxy/ViaProxy.class') != null
+            } finally {
+                zip.close()
+            }
+        }
+
+        if (validJar(viaProxyApiJar)) {
+            logger.lifecycle("Using cached ViaProxy ${viaProxyVersion} compile API")
+            return
+        }
+
+        viaProxyApiJar.parentFile.mkdirs()
+        def staged = new File(viaProxyApiJar.parentFile, viaProxyApiJar.name + '.download')
+        staged.delete()
+        logger.lifecycle("Downloading official ViaProxy ${viaProxyVersion} compile API...")
+        try {
+            def connection = new URL(viaProxyReleaseUrl).openConnection()
+            connection.connectTimeout = 30000
+            connection.readTimeout = 120000
+            connection.setRequestProperty('User-Agent', 'NekoProxy-Build')
+            connection.getInputStream().withCloseable { input ->
+                staged.withOutputStream { output -> input.transferTo(output) }
+            }
+            if (!validJar(staged)) {
+                throw new GradleException('ViaProxy 3.5.1 download failed SHA-256 or main-class validation')
+            }
+            java.nio.file.Files.move(
+                    staged.toPath(),
+                    viaProxyApiJar.toPath(),
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                    java.nio.file.StandardCopyOption.ATOMIC_MOVE
+            )
+        } catch (Exception error) {
+            staged.delete()
+            throw new GradleException("Unable to download/verify official ViaProxy ${viaProxyVersion}", error)
+        }
+    }
 }
 
 tasks.test {
@@ -58,6 +119,7 @@ tasks.named('compileJava') {
 }
 
 tasks.withType(JavaCompile).configureEach {
+    dependsOn tasks.named('downloadViaProxyApi')
     options.encoding = 'UTF-8'
     options.release = 17
 }
