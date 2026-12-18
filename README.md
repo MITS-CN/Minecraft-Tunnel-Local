@@ -46,7 +46,7 @@ Rust 代理负责接入客户端、跟踪连接状态和统计流量；ViaProxy 
 
 - **Rust 工具链**：安装稳定版 Rust（包含 Cargo）。
 - **Java**：基础 NekoProxy / NekoGate 功能需要 JDK 17 或更高版本。只有选择安装独立的 Login-Hall 大厅插件时，才需要 Java 25 或更高版本。
-- **ViaProxy**：必须自行准备 ViaProxy 3.5.0 JAR，命名为 `ViaProxy.jar` 并放在项目根目录。当前启动流程不会自动下载或更新 ViaProxy。
+- **ViaProxy**：启动时自动从官方 GitHub Releases 下载最新稳定版（编译 API 基线为 3.5.1），并检查更新；仓库不存储 ViaProxy 成品 JAR。首次启动需要访问 GitHub Releases。
 - **Gradle 构建环境**：首次启动时，项目会调用 `scripts/build-viaproxy-plugin.ps1`（Windows）或 `scripts/build-viaproxy-plugin.sh`（Linux / macOS）自动构建 NekoGate 插件；构建脚本会自动下载 Gradle，无需预装。
 - **ViaProxy-CommandAPI**：NekoGate 运行时依赖独立的 `ViaProxy-CommandAPI` 插件。必须先构建并将 `ViaProxy-CommandAPI-0.1.0-SNAPSHOT.jar` 安装到 ViaProxy 的 `plugins/` 目录，再安装 NekoGate 插件。
 
@@ -59,9 +59,9 @@ git clone https://github.com/MITS-CN/Minecraft-Tunnel-Local.git
 cd Minecraft-Tunnel-Local
 ```
 
-### 2. 准备 ViaProxy 与共享命令 API
+### 2. 准备共享命令 API
 
-将 ViaProxy 3.5.0 JAR 放在项目根目录并命名为 `ViaProxy.jar`。NekoGate 还依赖独立的 ViaProxy-CommandAPI；在项目同级目录克隆并构建其 `main` 分支：
+NekoGate 依赖独立的 ViaProxy-CommandAPI；在项目同级目录克隆并构建其 `main` 分支。ViaProxy 本体会在 NekoProxy 启动时自动下载/更新：
 
 ```sh
 git clone https://github.com/XD1137/ViaProxy-CommandAPI.git ../ViaProxy-CommandAPI
@@ -93,7 +93,9 @@ cargo build --release
 cargo run --release -- --target 127.0.0.1:25570
 ```
 
-启动时会构建 NekoGate 插件并复制到 `plugins/`，随后使用本地 `ViaProxy.jar` 启动。必须将 `--target` 替换为真实后端地址；如果后端与代理运行在同一台机器，后端端口不能与代理公开监听端口冲突。ViaProxy-CommandAPI 是必需运行时依赖，必须先完成构建并放入 `plugins/`；NekoGate 不会自动下载或更新 ViaProxy。
+启动时先检查并更新 ViaProxy 官方最新稳定 Release（编译 API 固定为 3.5.1），再构建 NekoGate 插件并复制到 `plugins/`，最后启动 ViaProxy。下载前会校验 GitHub Release 提供的 SHA-256、文件大小和 JAR 主类；更新前备份旧 JAR，更新失败时保留旧版本。首次启动如果下载失败且没有可用 JAR，程序会停止并报告错误。必须将 `--target` 替换为真实后端地址；如果后端与代理运行在同一台机器，后端端口不能与代理公开监听端口冲突。ViaProxy-CommandAPI 是必需运行时依赖，必须先完成构建并放入 `plugins/`。
+
+如需禁用自动更新，可设置环境变量 `NEKOGATE_DISABLE_VIAPROXY_AUTO_UPDATE=1`；禁用时必须已有运行目录下的 `ViaProxy.jar`。运行时 JAR、更新状态文件和备份均为本地文件，不会提交到 Git。
 
 如果希望直接运行编译后的程序：
 
