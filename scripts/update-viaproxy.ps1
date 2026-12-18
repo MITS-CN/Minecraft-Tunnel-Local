@@ -5,6 +5,8 @@
 
 $ErrorActionPreference = 'Stop'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+# .NET Framework defaults to only two concurrent connections per host.
+[Net.ServicePointManager]::DefaultConnectionLimit = 64
 $Repository = 'ViaVersion/ViaProxy'
 $MinimumReleaseVersion = [version]'3.5.1'
 $TargetPath = [System.IO.Path]::GetFullPath($TargetPath)
