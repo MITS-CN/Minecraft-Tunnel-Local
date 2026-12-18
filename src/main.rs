@@ -205,6 +205,74 @@ fn main() {
         logger.info("UDP 广播关闭");
     }
 
+    // ---------- 下载/更新官方 ViaProxy ----------
+    let viaproxy_jar_target = runtime_dir.join("ViaProxy.jar");
+    let updater_disabled = std::env::var("NEKOGATE_DISABLE_VIAPROXY_AUTO_UPDATE")
+        .map(|value| value == "1")
+        .unwrap_or(false);
+    if !updater_disabled {
+        let updater = runtime_dir.join("scripts").join(if cfg!(windows) {
+            "update-viaproxy.ps1"
+        } else {
+            "update-viaproxy.py"
+        });
+        if !updater.is_file() {
+            logger.warn(&format!(
+                "[ViaProxy] 自动更新脚本不存在: {}，尝试使用已有 JAR",
+                updater.display()
+            ));
+        } else {
+            #[cfg(windows)]
+            let update_result = std::process::Command::new("powershell")
+                .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
+                .arg(&updater)
+                .arg(&viaproxy_jar_target)
+                .current_dir(&runtime_dir)
+                .status();
+            #[cfg(not(windows))]
+            let update_result = {
+                let python = if std::process::Command::new("python3").arg("--version").output().is_ok() {
+                    "python3"
+                } else {
+                    "python"
+                };
+                std::process::Command::new(python)
+                    .arg(&updater)
+                    .arg(&viaproxy_jar_target)
+                    .current_dir(&runtime_dir)
+                    .status()
+            };
+
+            match update_result {
+                Ok(status) if status.success() => {
+                    logger.info("[ViaProxy] 官方 Release 检查/更新完成");
+                }
+                Ok(status) => {
+                    logger.warn(&format!(
+                        "[ViaProxy] 官方更新检查失败（退出状态 {}），将尝试使用已有版本",
+                        status
+                    ));
+                }
+                Err(error) => {
+                    logger.warn(&format!(
+                        "[ViaProxy] 无法执行自动更新器: {}，将尝试使用已有版本",
+                        error
+                    ));
+                }
+            }
+        }
+    } else {
+        logger.warn("[ViaProxy] 已通过 NEKOGATE_DISABLE_VIAPROXY_AUTO_UPDATE 禁用自动更新");
+    }
+
+    if !viaproxy_jar_target.is_file() {
+        logger.error(&format!(
+            "[ViaProxy] 运行时 JAR 不存在: {}。请检查网络、Python/PowerShell 和官方 Release 下载。",
+            viaproxy_jar_target.display()
+        ));
+        return;
+    }
+
     // ---------- 安装 ViaProxy 原生聊天注入插件 ----------
     let plugin_candidates = [
         cwd.join("viaproxy-plugin").join("build").join("libs").join("nekogate-viaproxy-plugin.jar"),
@@ -270,33 +338,7 @@ fn main() {
     logger.info(&format!("[ViaProxy] 已安装聊天插件: {}", installed_plugin.display()));
 
     // ---------- 启动 ViaProxy 子进程 ----------
-    // Cargo run places the executable under target/<profile>, while users
-    // commonly keep ViaProxy.jar in the project working directory.
-    let viaproxy_jar_candidates = [
-        cwd.join("ViaProxy.jar"),
-        cwd.join("ViaProxy-3.5.0.jar"),
-        base_dir.join("ViaProxy.jar"),
-        base_dir.join("ViaProxy-3.5.0.jar"),
-    ];
-
-    // Automatic ViaProxy updates are temporarily paused.
-    // Keep the updater scripts in the repository for future manual use.
-    logger.info("[ViaProxy] 启动时自动更新已暂停，使用本地现有版本");
-
-    let viaproxy_jar = match viaproxy_jar_candidates.iter().find(|path| path.is_file()) {
-        Some(path) => path,
-        None => {
-            logger.error(&format!(
-                "ViaProxy JAR 未找到（支持 ViaProxy.jar 和 ViaProxy-3.5.0.jar），已检查: {}",
-                viaproxy_jar_candidates
-                    .iter()
-                    .map(|path| path.display().to_string())
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            ));
-            return;
-        }
-    };
+    let viaproxy_jar = &viaproxy_jar_target;
 
     let viaproxy_host = "127.0.0.1".to_string();
     let viaproxy_addr = format!("{}:{}", viaproxy_host, a.viaproxy_port);
@@ -306,6 +348,7 @@ fn main() {
         &viaproxy_addr,
         &t_host,
         t_port,
+        &runtime_dir,
         logger.clone(),
     ) {
         Ok(child) => child,
