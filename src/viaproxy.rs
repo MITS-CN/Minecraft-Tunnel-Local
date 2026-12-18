@@ -1,5 +1,6 @@
 use std::io::{BufRead, BufReader};
 use std::net::{TcpStream, ToSocketAddrs};
+use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
 use std::thread;
@@ -17,6 +18,7 @@ pub fn start_viaproxy(
     bind_addr: &str,
     target_host: &str,
     target_port: u16,
+    working_dir: &Path,
     logger: Arc<Logger>,
 ) -> std::io::Result<Child> {
     let target_addr = format!("{}:{}", target_host, target_port);
@@ -45,6 +47,7 @@ pub fn start_viaproxy(
     ));
 
     let mut child = Command::new("java")
+        .current_dir(working_dir)
         // Keep ViaProxy from inheriting the parent terminal: its interactive
         // command handler otherwise races the Rust stdin console for input.
         .stdin(Stdio::null())

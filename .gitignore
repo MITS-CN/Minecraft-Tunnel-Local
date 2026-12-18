@@ -5,8 +5,13 @@
 /viaproxy-plugin/build/
 /plugins/
 
+# Downloaded runtime dependencies (never commit release binaries)
+/ViaProxy*.jar
+/ViaProxy*.jar.update-state.json
+/ViaProxy*.jar.backup.*
+/ViaProxy*.jar.download
+
 # 编辑器
 .vscode/
 *.swp
 *~
-

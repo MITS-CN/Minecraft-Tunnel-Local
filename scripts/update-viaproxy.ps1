@@ -6,6 +6,7 @@
 $ErrorActionPreference = 'Stop'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 $Repository = 'ViaVersion/ViaProxy'
+$MinimumReleaseVersion = [version]'3.5.1'
 $TargetPath = [System.IO.Path]::GetFullPath($TargetPath)
 $TargetDirectory = Split-Path -Parent $TargetPath
 $StatePath = "$TargetPath.update-state.json"
@@ -20,8 +21,14 @@ try {
         try {
             $state = Get-Content -Raw -Path $StatePath | ConvertFrom-Json
             $lastCheck = [DateTimeOffset]::Parse($state.last_checked_utc)
-            if (([DateTimeOffset]::UtcNow - $lastCheck).TotalHours -lt 24) {
-                Write-Host '[ViaProxy] 最近 24 小时已检查过更新。'
+            $stateVersion = $null
+            if ($state.release_tag -match '^v?(\d+\.\d+\.\d+)') {
+                $stateVersion = [version]$Matches[1]
+            }
+            # Migrate older 3.4.x / CI-commit state files immediately to 3.5.1+.
+            $recentCheck = (([DateTimeOffset]::UtcNow - $lastCheck).TotalHours -lt 24)
+            if (($null -ne $stateVersion) -and ($stateVersion -ge $MinimumReleaseVersion) -and $recentCheck) {
+                Write-Host '[ViaProxy] 最近 24 小时已检查过官方更新。'
                 exit 0
             }
         } catch {
@@ -152,18 +159,20 @@ try {
         throw "ViaProxy JAR 下载失败，已重试 3 次。最后错误：$($lastDownloadError.Exception.Message)"
     }
 
-    if ($asset.digest -match '^sha256:(.+)$') {
-        $expectedDigest = $Matches[1].ToLowerInvariant()
-        $actualDigest = (Get-FileHash -Algorithm SHA256 -Path $jarPath).Hash.ToLowerInvariant()
-        if ($actualDigest -ne $expectedDigest) {
-            throw '官方 ViaProxy JAR 的 SHA-256 校验失败。'
-        }
+    if ($asset.digest -notmatch '^sha256:(.+)$') {
+        throw 'GitHub Release 未提供可验证的 SHA-256 摘要，拒绝安装。'
+    }
+    $expectedDigest = $Matches[1].ToLowerInvariant()
+    $actualDigest = (Get-FileHash -Algorithm SHA256 -Path $jarPath).Hash.ToLowerInvariant()
+    if ($actualDigest -ne $expectedDigest) {
+        throw '官方 ViaProxy JAR 的 SHA-256 校验失败。'
     }
 
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     $jarArchive = [System.IO.Compression.ZipFile]::OpenRead($jarPath)
     try {
-        if (-not $jarArchive.GetEntry('net/raphimc/viaproxy/ViaProxy.class')) {
+        $mainClassEntry = $jarArchive.GetEntry('net/raphimc/viaproxy/ViaProxy.class')
+        if ($null -eq $mainClassEntry) {
             throw '下载的 JAR 未通过 ViaProxy 主类校验。'
         }
     } finally {

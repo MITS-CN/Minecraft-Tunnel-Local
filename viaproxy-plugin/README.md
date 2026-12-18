@@ -1,6 +1,6 @@
 # NekoGate ViaProxy plugin
 
-This project builds the NekoGate management, chat, audit, authentication, and Java extension plugin. The optional Login-Hall lobby is a separate ViaProxy plugin maintained in [XD1137/Login-Hall](https://github.com/XD1137/Login-Hall); it is not bundled into this JAR.
+This project builds the NekoGate management, chat, audit, authentication, and Java extension plugin against the ViaProxy 3.5.1 API. The runtime ViaProxy distribution is downloaded separately from the official GitHub Releases by NekoProxy at startup; no ViaProxy runtime JAR is committed to this repository. The optional Login-Hall lobby is a separate ViaProxy plugin maintained in [XD1137/Login-Hall](https://github.com/XD1137/Login-Hall); it is not bundled into this JAR.
 
 NekoProxy does not require Login-Hall. Its second TCP entry point is disabled by default and is enabled only with `--game-listen`. If Login-Hall is not installed and that option is omitted, NekoProxy keeps its original single-listener behavior.
 
@@ -21,7 +21,7 @@ Packet-injection failures include the full Java stack trace and context such as 
 
 ## Build
 
-Requires JDK 17+, Gradle, and a built ViaProxy-CommandAPI JAR:
+Requires JDK 17+, Gradle, and a built ViaProxy-CommandAPI JAR. Compilation uses ViaProxy 3.5.1 from the ViaVersion Maven repository:
 
     git -C ../ViaProxy-CommandAPI checkout feature/command-api-core
     gradle -p viaproxy-plugin clean build -PcommandApiJar=../../ViaProxy-CommandAPI/build/libs/ViaProxy-CommandAPI-0.1.0-SNAPSHOT.jar

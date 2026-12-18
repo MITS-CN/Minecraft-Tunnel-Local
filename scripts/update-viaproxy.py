@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Download the latest successful official ViaProxy CI build safely."""
+"""Install/update the latest stable official ViaProxy GitHub Release."""
 
 import datetime
 import hashlib
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -26,13 +27,23 @@ def get_json(url):
 
 
 def download(url, destination):
-    request = urllib.request.Request(url, headers=API_HEADERS)
-    with urllib.request.urlopen(request, timeout=120) as response, open(destination, "wb") as output:
-        shutil.copyfileobj(response, output)
+    request = urllib.request.Request(
+        url, headers={"User-Agent": API_HEADERS["User-Agent"]}
+    )
+    with urllib.request.urlopen(request, timeout=120) as response:
+        with open(destination, "wb") as output:
+            shutil.copyfileobj(response, output)
+
+
+def read_state(state_path):
+    try:
+        return json.loads(state_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
 
 
 def main():
-    if len(sys.argv) < 2:
+    if len(sys.argv) != 2:
         print("Usage: update-viaproxy.py <target-jar>", file=sys.stderr)
         return 2
 
@@ -40,81 +51,80 @@ def main():
     state_path = Path(str(target) + ".update-state.json")
     now = datetime.datetime.now(datetime.timezone.utc)
 
-    if target.is_file() and state_path.is_file():
-        try:
-            state = json.loads(state_path.read_text(encoding="utf-8"))
-            checked = datetime.datetime.fromisoformat(state["last_checked_utc"].replace("Z", "+00:00"))
-            if (now - checked).total_seconds() < 24 * 60 * 60:
-                print("[ViaProxy] 最近 24 小时已检查过更新。")
-                return 0
-        except (ValueError, KeyError, OSError):
-            pass
+    if target.is_file():
+        state = read_state(state_path)
+        # Older updater versions stored a CI commit SHA instead of a release
+        # tag. Force those installations through the 3.5.1 release migration.
+        release_match = re.match(r"^v?(\d+)\.(\d+)\.(\d+)", state.get("release_tag", ""))
+        if release_match and tuple(map(int, release_match.groups())) >= (3, 5, 1):
+            try:
+                checked = datetime.datetime.fromisoformat(
+                    state["last_checked_utc"].replace("Z", "+00:00")
+                )
+                if (now - checked).total_seconds() < 24 * 60 * 60:
+                    print("[ViaProxy] 最近 24 小时已检查过官方更新。")
+                    return 0
+            except (KeyError, TypeError, ValueError):
+                pass
 
-    print("[ViaProxy] 正在查询 ViaProxy 官方最新成功构建...")
-    runs = get_json(f"https://api.github.com/repos/{REPOSITORY}/actions/runs?per_page=100")
-    successful = [
-        run for run in runs.get("workflow_runs", [])
-        if run.get("path") == ".github/workflows/build.yml"
-        and run.get("head_branch") == "main"
-        and run.get("status") == "completed"
-        and run.get("conclusion") == "success"
-    ]
-    if not successful:
-        print("[ViaProxy] 没有找到官方成功构建，保留当前版本。")
-        return 0
+    print("[ViaProxy] 正在查询 ViaProxy 官方最新稳定 Release...")
+    release = get_json(
+        f"https://api.github.com/repos/{REPOSITORY}/releases/latest"
+    )
+    tag = release.get("tag_name")
+    if not tag or release.get("draft") or release.get("prerelease"):
+        raise RuntimeError("GitHub 返回的不是正式稳定 Release")
 
-    run = max(successful, key=lambda item: item.get("created_at", ""))
-    if state_path.is_file() and target.is_file():
-        try:
-            state = json.loads(state_path.read_text(encoding="utf-8"))
-            if state.get("commit") == run.get("head_sha"):
-                state["last_checked_utc"] = now.isoformat()
-                state_path.write_text(json.dumps(state, indent=2), encoding="utf-8")
-                print(f"[ViaProxy] 已是最新官方构建 ({run['head_sha'][:8]})。")
-                return 0
-        except (ValueError, OSError):
-            pass
-
-    artifacts = get_json(run["artifacts_url"]).get("artifacts", [])
-    artifact = next(
-        (item for item in artifacts if item.get("name") == "Artifacts" and not item.get("expired")),
+    assets = release.get("assets", [])
+    asset = next(
+        (
+            item for item in assets
+            if item.get("name", "").startswith("ViaProxy-")
+            and item.get("name", "").endswith(".jar")
+            and not item.get("name", "").endswith("+java8.jar")
+        ),
         None,
     )
-    if not artifact:
-        print("[ViaProxy] 最新构建产物不存在或已过期，保留当前版本。")
+    if not asset or not asset.get("browser_download_url"):
+        raise RuntimeError(f"官方 Release {tag} 中没有找到 Java 17+ ViaProxy JAR")
+
+    expected_digest = asset.get("digest", "")
+    if not expected_digest.startswith("sha256:"):
+        raise RuntimeError("GitHub Release 未提供可验证的 SHA-256 摘要，拒绝安装")
+
+    state = read_state(state_path)
+    if (
+        target.is_file()
+        and state.get("release_tag") == tag
+        and state.get("asset_name") == asset["name"]
+    ):
+        state["last_checked_utc"] = now.isoformat()
+        state_path.write_text(json.dumps(state, indent=2), encoding="utf-8")
+        print(f"[ViaProxy] 已是最新官方版本 {tag}。")
         return 0
 
     target.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="nekoproxy-viaproxy-") as temp_dir:
-        temp = Path(temp_dir)
-        archive_path = temp / "artifacts.zip"
-        download(artifact["archive_download_url"], archive_path)
+        staged = Path(temp_dir) / asset["name"]
+        print(f"[ViaProxy] 正在下载 {asset['name']}...")
+        download(asset["browser_download_url"], staged)
 
-        digest = artifact.get("digest", "")
-        if digest.startswith("sha256:"):
-            hasher = hashlib.sha256()
-            with open(archive_path, "rb") as archive_file:
-                for chunk in iter(lambda: archive_file.read(1024 * 1024), b""):
-                    hasher.update(chunk)
-            if hasher.hexdigest().lower() != digest.split(":", 1)[1].lower():
-                raise RuntimeError("官方构建产物 SHA-256 校验失败")
+        if asset.get("size") and staged.stat().st_size != int(asset["size"]):
+            raise RuntimeError(
+                f"下载大小不匹配：期望 {asset['size']}，实际 {staged.stat().st_size}"
+            )
 
-        with zipfile.ZipFile(archive_path) as archive:
-            candidates = [
-                name for name in archive.namelist()
-                if name.lower().endswith(".jar")
-                and not name.lower().endswith("+java8.jar")
-            ]
-            if not candidates:
-                raise RuntimeError("官方构建产物中没有找到适用于 Java 17+ 的 ViaProxy JAR")
-            jar_name = candidates[0]
-            with archive.open(jar_name) as source, open(temp / "ViaProxy.jar", "wb") as output:
-                shutil.copyfileobj(source, output)
+        digest = hashlib.sha256()
+        with open(staged, "rb") as source:
+            for chunk in iter(lambda: source.read(1024 * 1024), b""):
+                digest.update(chunk)
+        actual_digest = digest.hexdigest().lower()
+        if actual_digest != expected_digest.split(":", 1)[1].lower():
+            raise RuntimeError("ViaProxy JAR SHA-256 校验失败")
 
-        staged = temp / "ViaProxy.jar"
         with zipfile.ZipFile(staged) as jar:
             if "net/raphimc/viaproxy/ViaProxy.class" not in jar.namelist():
-                raise RuntimeError("下载的 JAR 未通过 ViaProxy 主类校验")
+                raise RuntimeError("下载文件未通过 ViaProxy 主类校验")
 
         if target.is_file():
             timestamp = now.strftime("%Y%m%d-%H%M%S")
@@ -129,15 +139,16 @@ def main():
     state_path.write_text(
         json.dumps(
             {
-                "commit": run["head_sha"],
-                "version": Path(jar_name).name,
+                "release_tag": tag,
+                "asset_name": asset["name"],
+                "sha256": actual_digest,
                 "last_checked_utc": now.isoformat(),
             },
             indent=2,
         ),
         encoding="utf-8",
     )
-    print(f"[ViaProxy] 已更新到官方构建: {Path(jar_name).name}")
+    print(f"[ViaProxy] 已更新到官方 Release: {tag} ({asset['name']})")
     print("[ViaProxy] 新版本将在本次启动中生效。")
     return 0
 
