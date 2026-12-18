@@ -83,12 +83,79 @@ tasks.register('downloadViaProxyApi') {
         staged.delete()
         logger.lifecycle("Downloading official ViaProxy ${viaProxyVersion} compile API...")
         try {
-            def connection = new URL(viaProxyReleaseUrl).openConnection()
-            connection.connectTimeout = 30000
-            connection.readTimeout = 120000
-            connection.setRequestProperty('User-Agent', 'NekoProxy-Build')
-            connection.getInputStream().withCloseable { input ->
-                staged.withOutputStream { output -> input.transferTo(output) }
+            def openRequest = { long start, long end ->
+                def request = (java.net.HttpURLConnection) new URL(viaProxyReleaseUrl).openConnection()
+                request.connectTimeout = 30000
+                request.readTimeout = 120000
+                request.setRequestProperty('User-Agent', 'NekoProxy-Build')
+                if (start >= 0) request.setRequestProperty('Range', "bytes=${start}-${end}")
+                request
+            }
+
+            // Probe byte ranges first. Some mirrors ignore Range; in that case
+            // consume the full response once and retain the safe single-stream path.
+            def probe = openRequest(0L, 0L)
+            try {
+                int status = probe.responseCode
+                if (status != 206) {
+                    probe.inputStream.withCloseable { input ->
+                        staged.withOutputStream { output -> input.transferTo(output) }
+                    }
+                } else {
+                    def range = probe.getHeaderField('Content-Range')
+                    def matcher = range == null ? null : (range =~ /^bytes 0-0\/(\d+)$/)
+                    if (matcher == null || !matcher.matches()) {
+                        throw new GradleException("Invalid Content-Range response: ${range}")
+                    }
+                    long total = Long.parseLong(matcher.group(1))
+                    probe.inputStream.close()
+                    int workers = 4
+                    long chunkSize = (total + workers - 1) / workers
+                    def parts = (0..<workers).collect { index ->
+                        new File(staged.parentFile, staged.name + ".part" + index)
+                    }
+                    def pool = java.util.concurrent.Executors.newFixedThreadPool(workers)
+                    try {
+                        def futures = (0..<workers).collect { index ->
+                            pool.submit({
+                                long start = index * chunkSize
+                                if (start >= total) return
+                                long end = Math.min(total - 1, start + chunkSize - 1)
+                                def request = openRequest(start, end)
+                                try {
+                                    if (request.responseCode != 206) {
+                                        throw new GradleException("Range request ${index} was not honored")
+                                    }
+                                    long expected = end - start + 1
+                                    if (request.getContentLengthLong() != expected) {
+                                        throw new GradleException("Range ${index} length mismatch")
+                                    }
+                                    request.inputStream.withCloseable { input ->
+                                        parts[index].withOutputStream { output ->
+                                            input.transferTo(output)
+                                        }
+                                    }
+                                    if (parts[index].length() != expected) {
+                                        throw new GradleException("Range ${index} truncated")
+                                    }
+                                } finally {
+                                    request.disconnect()
+                                }
+                            } as java.util.concurrent.Callable)
+                        }
+                        futures.each { it.get() }
+                        staged.withOutputStream { output ->
+                            parts.eachWithIndex { part, index ->
+                                if (index * chunkSize < total) part.withInputStream { input -> input.transferTo(output) }
+                            }
+                        }
+                    } finally {
+                        pool.shutdownNow()
+                        parts.each { it.delete() }
+                    }
+                }
+            } finally {
+                probe.disconnect()
             }
             if (!validJar(staged)) {
                 throw new GradleException('ViaProxy 3.5.1 download failed SHA-256 or main-class validation')
