@@ -65,8 +65,8 @@ fn execute(action: &str, fields: serde_json::Value, logger: &Logger) -> String {
             let message = response.get("message").and_then(|v| v.as_str()).unwrap_or("operation completed");
             if ok {
                 logger.info(&format!("[Console] {action}: {message}"));
-                if action == "consoleHelp" && message.is_empty() {
-                    return String::new();
+                if action == "consoleHelp" {
+                    return message.to_string();
                 }
                 if action == "list" {
                     if let Some(players) = response.get("players").and_then(|v| v.as_array()) {
@@ -146,7 +146,7 @@ fn handle_cmd(cmd: &str, _players: &Players, logger: &Logger) -> (String, bool) 
             if extensions.is_empty() || extensions == "[ERR] unknown action: consoleHelp" {
                 builtins.to_string()
             } else {
-                format!("{builtins}\\n[Extension commands]\\n{extensions}")
+                format!("{builtins}\n[Extension commands]\n{extensions}")
             }
         },
         "quit" | "exit" => {
