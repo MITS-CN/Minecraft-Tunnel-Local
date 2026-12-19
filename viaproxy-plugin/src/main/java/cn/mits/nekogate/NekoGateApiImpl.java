@@ -12,12 +12,13 @@ final class NekoGateApiImpl implements NekoGateAPI {
     private final PlayerService players;
     private final AuditService audit;
     private final NekoGateCommandManager commands;
+    private final NekoGateConsoleCommandManager consoleCommands;
     private final NekoGatePermissionManager permissions;
     private final DisplayNameService displayNames;
     private final NekoGateAuthService authentication;
 
     NekoGateApiImpl(Path dataDirectory, NekoGateEventBus events, PlayerService players,
-                    AuditService audit, NekoGateCommandManager commands,
+                    AuditService audit, NekoGateCommandManager commands, NekoGateConsoleCommandManager consoleCommands,
                     NekoGatePermissionManager permissions, DisplayNameService displayNames,
                     NekoGateAuthService authentication) {
         this.dataDirectory = dataDirectory;
@@ -25,6 +26,7 @@ final class NekoGateApiImpl implements NekoGateAPI {
         this.players = players;
         this.audit = audit;
         this.commands = commands;
+        this.consoleCommands = consoleCommands;
         this.permissions = permissions;
         this.displayNames = displayNames;
         this.authentication = authentication;
@@ -35,6 +37,7 @@ final class NekoGateApiImpl implements NekoGateAPI {
     @Override public PlayerService players() { return this.players; }
     @Override public AuditService audit() { return this.audit; }
     @Override public CommandRegistry commands() { return this.commands; }
+    @Override public ConsoleCommandRegistry consoleCommands() { return this.consoleCommands; }
     @Override public PermissionService permissions() { return this.permissions; }
     @Override public DisplayNameService displayNames() { return this.displayNames; }
     @Override public NekoGateAPI.AuthenticationService authentication() { return this.authentication; }
