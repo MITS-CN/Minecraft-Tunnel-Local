@@ -125,7 +125,6 @@ impl Logger {
 
         Ok(Logger {
             texts,
-            pool_idx: Mutex::new(HashMap::new()),
             log_tx,
             level: AtomicU8::new(min_level),
         })
@@ -152,7 +151,7 @@ impl Logger {
         }
         for message_line in message.lines() {
             let line = format!(
-                "[{}] [{:<8}] [{:<12}] [{:<20}] {}\\n",
+                "[{}] [{:<8}] [{:<12}] [{:<20}] {}\n",
                 now_str(),
                 level_name(level),
                 source,
