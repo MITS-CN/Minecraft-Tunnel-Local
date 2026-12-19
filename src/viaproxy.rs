@@ -340,7 +340,7 @@ mod console_log_tests {
 
     #[test]
     fn parses_colorized_plugin_log_envelopes_and_extracts_plugin_source() {
-        let raw = "\u{1b}[32m[17:57:36] [main/INFO] (LoggerPrintStream) [STDOUT]: [MusicPlay] Enabled.\\u{1b}[0m";
+        let raw = "\u{1b}[32m[17:57:36] [main/INFO] (LoggerPrintStream) [STDOUT]: [MusicPlay] Enabled.\u{1b}[0m";
         let (level, source, thread, message) = parse_viaproxy_line(raw, false);
         assert_eq!(level, LVL_INFO);
         assert_eq!(source, "MusicPlay");
@@ -350,7 +350,7 @@ mod console_log_tests {
 
     #[test]
     fn strips_ansi_csi_and_osc_sequences_without_corrupting_utf8() {
-        let input = "\u{1b}[32m喵\\u{1b}[0m \\u{1b}]0;title\u{7}OK";
+        let input = "\u{1b}[32m喵\u{1b}[0m \u{1b}]0;title\u{7}OK";
         assert_eq!(strip_ansi_sequences(input), "喵 OK");
     }
 
