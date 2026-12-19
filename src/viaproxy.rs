@@ -196,7 +196,11 @@ fn publish_viaproxy_line(logger: &Logger, raw: &str, from_stderr: bool) {
 }
 
 fn parse_viaproxy_line(raw: &str, from_stderr: bool) -> (u8, String, String, String) {
-    let mut line = raw.trim_end();
+    // ViaProxy may colorize its console output before writing to the pipe.
+    // Strip ANSI control sequences first, otherwise the leading ESC byte
+    // prevents the timestamp envelope from being recognized.
+    let clean_line = strip_ansi_sequences(raw);
+    let mut line = clean_line.trim_end();
     let mut level = if from_stderr { LVL_WARNING } else { LVL_INFO };
     let mut thread_name = if from_stderr { "STDERR" } else { "STDOUT" }.to_string();
 
@@ -238,6 +242,49 @@ fn parse_viaproxy_line(raw: &str, from_stderr: bool) -> (u8, String, String, Str
     (level, source.to_string(), thread_name, message.to_string())
 }
 
+/// Remove ANSI CSI/OSC escape sequences while preserving UTF-8 text.
+fn strip_ansi_sequences(input: &str) -> String {
+    let mut output = String::with_capacity(input.len());
+    let mut chars = input.chars().peekable();
+
+    while let Some(ch) = chars.next() {
+        if ch != '\u{1b}' {
+            output.push(ch);
+            continue;
+        }
+
+        match chars.next() {
+            Some('[') => {
+                // CSI: consume parameters/intermediates through the final byte.
+                for sequence_char in chars.by_ref() {
+                    if ('@'..='~').contains(&sequence_char) {
+                        break;
+                    }
+                }
+            }
+            Some(']') => {
+                // OSC: terminate on BEL or ST (ESC \\).
+                while let Some(sequence_char) = chars.next() {
+                    if sequence_char == '\u{7}' {
+                        break;
+                    }
+                    if sequence_char == '\u{1b}' {
+                        if chars.peek() == Some(&'\\\\') {
+                            chars.next();
+                        }
+                        break;
+                    }
+                }
+            }
+            Some(_) | None => {
+                // Single-character escape sequence; the introducer is consumed.
+            }
+        }
+    }
+
+    output
+}
+
 fn normalize_thread_name(thread: &str) -> String {
     if let Some(index) = thread.strip_prefix("Netty NIO Server Child IO #") {
         return format!("Netty-Srv-Child#{index}");
@@ -260,6 +307,7 @@ fn split_child_source(message: &str) -> (&str, &str) {
         ("[NekoGate]", "NekoGate"),
         ("[Login-Hall] ", "Login-Hall"),
         ("[Login] ", "Login"),
+        ("[NameTag] ", "NameTag"),
         ("[MusicPlay] ", "MusicPlay"),
         ("[PlayerKernel] ", "PlayerKernel"),
         ("[ViaProxy-CommandAPI] ", "CommandAPI"),
@@ -275,7 +323,7 @@ fn split_child_source(message: &str) -> (&str, &str) {
 
 #[cfg(test)]
 mod console_log_tests {
-    use super::{parse_viaproxy_line, normalize_thread_name};
+    use super::{parse_viaproxy_line, normalize_thread_name, strip_ansi_sequences};
     use crate::util::{LVL_INFO, LVL_WARNING};
 
     #[test]
@@ -288,6 +336,22 @@ mod console_log_tests {
         assert_eq!(source, "NekoGate");
         assert_eq!(thread, "Netty-Srv-Child#1");
         assert_eq!(message, "Enabled extension");
+    }
+
+    #[test]
+    fn parses_colorized_plugin_log_envelopes_and_extracts_plugin_source() {
+        let raw = "\\u{1b}[32m[17:57:36] [main/INFO] (LoggerPrintStream) [STDOUT]: [MusicPlay] Enabled.\\u{1b}[0m";
+        let (level, source, thread, message) = parse_viaproxy_line(raw, false);
+        assert_eq!(level, LVL_INFO);
+        assert_eq!(source, "MusicPlay");
+        assert_eq!(thread, "main");
+        assert_eq!(message, "Enabled.");
+    }
+
+    #[test]
+    fn strips_ansi_csi_and_osc_sequences_without_corrupting_utf8() {
+        let input = "\\u{1b}[32m喵\\u{1b}[0m \\u{1b}]0;title\\u{7}OK";
+        assert_eq!(strip_ansi_sequences(input), "喵 OK");
     }
 
     #[test]
