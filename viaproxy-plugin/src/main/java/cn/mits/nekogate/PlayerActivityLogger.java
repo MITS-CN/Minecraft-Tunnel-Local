@@ -57,6 +57,9 @@ final class PlayerActivityLogger {
                     debug.nbt=false
                     # Enable login packet diagnostics after /login.
                     debug.login=false
+                    # Enable PlayerKernel inbound PLAY packet metadata diagnostics.
+                    # This may produce high-volume console output while players are active.
+                    debug.packet_trace=true
                     """, StandardCharsets.UTF_8, StandardOpenOption.CREATE_NEW);
             }
             try (var reader = Files.newBufferedReader(configFile, StandardCharsets.UTF_8)) {
@@ -75,6 +78,12 @@ final class PlayerActivityLogger {
                 missingOptions.append("\n# Enable login packet diagnostics after /login.\n")
                         .append("debug.login=false\n");
                 config.setProperty("debug.login", "false");
+            }
+            if (!config.containsKey("debug.packet_trace")) {
+                missingOptions.append("\n# Enable PlayerKernel inbound PLAY packet metadata diagnostics.\n")
+                        .append("# This may produce high-volume console output while players are active.\n")
+                        .append("debug.packet_trace=true\n");
+                config.setProperty("debug.packet_trace", "true");
             }
             if (!missingOptions.isEmpty()) {
                 Files.writeString(configFile, missingOptions.toString(),
