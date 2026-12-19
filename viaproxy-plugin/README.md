@@ -60,7 +60,7 @@ Join and leave events include the last observed dimension, X/Y/Z coordinates, an
 Chat messages are stored verbatim, and command entries represent commands observed at the proxy rather than confirmed backend execution. Backend player-chat entries use the sender UUID because the clientbound player-chat packet does not carry a plain sender-name field. Protect the log file and establish an appropriate retention policy.
 
 
-## Java Extension API (API v1.6)
+## Java Extension API (API v1.8)
 
 NekoGate can load trusted third-party Java extensions from:
 
@@ -149,6 +149,32 @@ Extension commands registered with `api.commands().register(...)` are bridged in
 The NekoGate extension API currently exposes literal subcommand metadata through the `register(..., List<String> subcommands, ...)` overload. The bridge publishes those literals and accepts the remaining input as an argument string for the existing extension executor. Rich typed arguments and custom dynamic suggestions are available to consumers using ViaProxy-CommandAPI directly; they are not yet exposed by the NekoGate extension API.
 
 NekoGate's built-in `/ng` syntax is also declared through the shared command tree. Execution of authentication subcommands remains in NekoGate's connection-aware authentication handler. The `start` and `exit` branches deliberately have no shared executor and pass through to Login-Hall, which continues to own lobby/game transfers. Backend command trees are preserved; unsupported parser layouts are forwarded unchanged by the shared API.
+
+### Registering a console command
+
+Extensions can also add commands to the NekoProxy process console. These commands are separate from Minecraft player commands and are available through stdin and the authenticated local TCP console:
+
+```java
+public final class StatusExtension implements NekoGateExtension {
+    private NekoGateAPI.Subscription command;
+
+    @Override
+    public void onEnable(NekoGateAPI api) {
+        command = api.consoleCommands().register(
+            "status",
+            "Show a short proxy status",
+            context -> context.reply("Online players: " + api.players().onlinePlayers().size())
+        );
+    }
+
+    @Override
+    public void onDisable() {
+        if (command != null) command.close();
+    }
+}
+```
+
+Run `status` in the NekoProxy console. Remaining tokens are available through `context.arguments()`; quoted arguments are supported, and `context.input()` returns the original command line. Use `context.reply(...)` to print output. Registered commands are listed by `help`. Command names are case-insensitive and must not conflict with built-in console commands. Registrations should be closed in `onDisable`.
 
 ### Permission configuration
 
