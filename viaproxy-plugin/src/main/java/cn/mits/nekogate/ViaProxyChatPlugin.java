@@ -53,6 +53,7 @@ public final class ViaProxyChatPlugin extends ViaProxyPlugin {
     private volatile NekoGateExtensionLoader extensionLoader;
     private volatile NekoGateAuthService authService;
     private volatile NekoGatePermissionManager permissionManager;
+    private volatile NekoGateConsoleCommandManager consoleCommands;
     private volatile CommandRegistry.Registration ngCommandRegistration;
 
     @Override
@@ -91,9 +92,11 @@ public final class ViaProxyChatPlugin extends ViaProxyPlugin {
         };
         NekoGateCommandManager commands = new NekoGateCommandManager(
                 permissions, playerService, this.authService, sharedCommandApi);
+        this.consoleCommands = new NekoGateConsoleCommandManager();
         DisplayNameManager displayNames = new DisplayNameManager(resolveDisplayNameFile(dataDirectory), playerService);
         this.extensionApi = new NekoGateApiImpl(dataDirectory, this.extensionEvents,
-                playerService, this.activityLogger::logExtensionEvent, commands, permissions, displayNames, this.authService);
+                playerService, this.activityLogger::logExtensionEvent, commands, this.consoleCommands,
+                permissions, displayNames, this.authService);
         this.extensionLoader = new NekoGateExtensionLoader(this.diagnosticLogger);
         this.extensionLoader.load(dataDirectory.resolve("extensions"), this.extensionApi);
         ViaProxy.EVENT_MANAGER.register(new ActivityListener());
@@ -114,6 +117,7 @@ public final class ViaProxyChatPlugin extends ViaProxyPlugin {
         if (ipc != null) ipc.close();
         NekoGateExtensionLoader loader = this.extensionLoader;
         if (loader != null) loader.close();
+        this.consoleCommands = null;
         CommandRegistry.Registration ngRegistration = this.ngCommandRegistration;
         this.ngCommandRegistration = null;
         if (ngRegistration != null) ngRegistration.close();
@@ -194,12 +198,33 @@ public final class ViaProxyChatPlugin extends ViaProxyPlugin {
                 case "list" -> listPlayers();
                 case "op" -> setOperator(required(request, "player"), true);
                 case "deop" -> setOperator(required(request, "player"), false);
+                case "consoleCommand" -> dispatchConsoleCommand(required(request, "input"));
+                case "consoleHelp" -> consoleCommandHelp();
                 default -> error("unknown action: " + action);
             };
             return response.toString();
         } catch (Exception error) {
             return error(error.getMessage() == null ? error.toString() : error.getMessage()).toString();
         }
+    }
+
+    private JsonObject dispatchConsoleCommand(String input) {
+        NekoGateConsoleCommandManager manager = this.consoleCommands;
+        if (manager == null) return error("console command registry is not available");
+        NekoGateConsoleCommandManager.Result result = manager.dispatch(input);
+        JsonObject response = new JsonObject();
+        response.addProperty("ok", result.success());
+        response.addProperty("handled", result.handled());
+        response.addProperty("message", result.message());
+        return response;
+    }
+
+    private JsonObject consoleCommandHelp() {
+        NekoGateConsoleCommandManager manager = this.consoleCommands;
+        JsonObject response = new JsonObject();
+        response.addProperty("ok", true);
+        response.addProperty("message", manager == null ? "" : manager.help());
+        return response;
     }
 
     private static String required(JsonObject request, String key) {
