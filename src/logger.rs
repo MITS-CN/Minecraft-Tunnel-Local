@@ -177,3 +177,24 @@ impl Logger {
 
 
 }
+
+
+/// Move common subsystem prefixes into the dedicated source column.
+fn split_log_source(message: &str) -> (&str, &str) {
+    const PREFIXES: &[(&str, &str)] = &[
+        ("[ViaProxy] ", "ViaProxy"),
+        ("[NekoGate]", "NekoGate"),
+        ("[Console] ", "Console"),
+        ("[UDP] ", "UDP"),
+        ("[流量] ", "Traffic"),
+        ("[MusicPlay] ", "MusicPlay"),
+        ("[PlayerKernel] ", "PlayerKernel"),
+    ];
+
+    for (prefix, source) in PREFIXES {
+        if let Some(rest) = message.strip_prefix(prefix) {
+            return (source, rest.trim_start());
+        }
+    }
+    ("NekoProxy", message)
+}
