@@ -257,7 +257,7 @@ fn normalize_thread_name(thread: &str) -> String {
 
 fn split_child_source(message: &str) -> (&str, &str) {
     const SOURCES: &[(&str, &str)] = &[
-        ("[NekoGate] ", "NekoGate"),
+        ("[NekoGate]", "NekoGate"),
         ("[Login-Hall] ", "Login-Hall"),
         ("[Login] ", "Login"),
         ("[MusicPlay] ", "MusicPlay"),
@@ -266,7 +266,7 @@ fn split_child_source(message: &str) -> (&str, &str) {
     ];
     for (prefix, source) in SOURCES {
         if let Some(rest) = message.strip_prefix(prefix) {
-            return (source, rest);
+            return (source, rest.trim_start());
         }
     }
     ("ViaProxy", message)
