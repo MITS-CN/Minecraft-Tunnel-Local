@@ -188,16 +188,28 @@ impl Logger {
 
 
     fn log(&self, level: u8, msg: &str) {
+        let (source, message) = split_log_source(msg);
+        self.log_formatted(level, source, "-", message);
+    }
+
+    /// Publish a parsed child-process line through the same output queue and file sink.
+    pub fn external(&self, level: u8, source: &str, thread: &str, message: &str) {
+        self.log_formatted(level, source, thread, message);
+    }
+
+    fn log_formatted(&self, level: u8, source: &str, thread: &str, message: &str) {
         if level < self.level.load(Ordering::Relaxed) {
             return;
         }
-        let face = self.pick_face(level, msg);
+        let face = self.pick_face(level, message);
         let line = format!(
-            "[{}] [{:<7}] {}  {}\n",
+            "[{}] [{:<8}] [{:<12}] [{:<20}] {:<8} {}\\n",
             now_str(),
             level_name(level),
+            source,
+            thread,
             face,
-            msg
+            message
         );
         let _ = self.log_tx.send(LogRecord { line });
     }
@@ -242,4 +254,24 @@ impl Logger {
         *i += 1;
         v
     }
+}
+
+/// Move common subsystem prefixes into the dedicated source column.
+fn split_log_source(message: &str) -> (&str, &str) {
+    const PREFIXES: &[(&str, &str)] = &[
+        ("[ViaProxy] ", "ViaProxy"),
+        ("[NekoGate] ", "NekoGate"),
+        ("[Console] ", "Console"),
+        ("[UDP] ", "UDP"),
+        ("[流量] ", "Traffic"),
+        ("[MusicPlay] ", "MusicPlay"),
+        ("[PlayerKernel] ", "PlayerKernel"),
+    ];
+
+    for (prefix, source) in PREFIXES {
+        if let Some(rest) = message.strip_prefix(prefix) {
+            return (source, rest);
+        }
+    }
+    ("NekoProxy", message)
 }
