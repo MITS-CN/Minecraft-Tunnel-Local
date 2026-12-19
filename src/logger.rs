@@ -1,9 +1,7 @@
-﻿use std::collections::HashMap;
-use std::fs::OpenOptions;
+﻿use std::fs::OpenOptions;
 use std::path::Path;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::mpsc::{self, Sender};
-use std::sync::Mutex;
 use std::thread;
 
 use serde_json::Value;
@@ -82,64 +80,17 @@ fn load_texts(path: &Path) -> TextsData {
     }
 }
 
-fn load_faces(
-    path: &Path,
-) -> (
-    HashMap<String, Vec<String>>,
-    Vec<(Vec<String>, Vec<String>)>,
-) {
-    let v: Value = match std::fs::read_to_string(path)
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-    {
-        Some(v) => v,
-        None => {
-            eprintln!("[警告] 读取 {} 失败，使用空颜文字池", path.display());
-            return (HashMap::new(), Vec::new());
-        }
-    };
-
-    let mut levels: HashMap<String, Vec<String>> = HashMap::new();
-    if let Some(obj) = v.get("levels").and_then(|x| x.as_object()) {
-        for (k, arr) in obj {
-            if let Some(list) = arr.as_array() {
-                let faces: Vec<String> = list
-                    .iter()
-                    .filter_map(|x| x.as_str().map(String::from))
-                    .collect();
-                levels.insert(k.clone(), faces);
-            }
-        }
-    }
-
-    let mut keywords: Vec<(Vec<String>, Vec<String>)> = Vec::new();
-    if let Some(arr) = v.get("keywords").and_then(|x| x.as_array()) {
-        for item in arr {
-            let kws = get_string_array(item, "keywords");
-            let fcs = get_string_array(item, "faces");
-            if !kws.is_empty() && !fcs.is_empty() {
-                keywords.push((kws, fcs));
-            }
-        }
-    }
-
-    (levels, keywords)
-}
 
 struct LogRecord { line: String }
 
 pub struct Logger {
-    level_names: HashMap<String, Vec<String>>,
-    keyword_faces: Vec<(Vec<String>, Vec<String>)>,
     texts: TextsData,
-    pool_idx: Mutex<HashMap<String, usize>>,
     log_tx: Sender<LogRecord>,
     level: AtomicU8,
 }
 
 impl Logger {
     pub fn new(data_dir: &Path, log_file: &Path, min_level: u8) -> std::io::Result<Self> {
-        let (level_names, keyword_faces) = load_faces(&data_dir.join("faces.json"));
         let texts = load_texts(&data_dir.join("texts.json"));
 
         let file = if let Some(parent) = log_file.parent() {
@@ -173,8 +124,6 @@ impl Logger {
         })?;
 
         Ok(Logger {
-            level_names,
-            keyword_faces,
             texts,
             pool_idx: Mutex::new(HashMap::new()),
             log_tx,
@@ -201,17 +150,17 @@ impl Logger {
         if level < self.level.load(Ordering::Relaxed) {
             return;
         }
-        let face = self.pick_face(level, message);
-        let line = format!(
-            "[{}] [{:<8}] [{:<12}] [{:<20}] {:<8} {}\n",
-            now_str(),
-            level_name(level),
-            source,
-            thread,
-            face,
-            message
-        );
-        let _ = self.log_tx.send(LogRecord { line });
+        for message_line in message.lines() {
+            let line = format!(
+                "[{}] [{:<8}] [{:<12}] [{:<20}] {}\\n",
+                now_str(),
+                level_name(level),
+                source,
+                thread,
+                message_line
+            );
+            let _ = self.log_tx.send(LogRecord { line });
+        }
     }
 
         pub fn debug(&self, m: &str) {
@@ -227,51 +176,5 @@ impl Logger {
         self.log(crate::util::LVL_ERROR, m);
     }
 
-    fn pick_face(&self, level: u8, msg: &str) -> String {
-        for (i, (kws, faces)) in self.keyword_faces.iter().enumerate() {
-            if kws.iter().any(|k| msg.contains(k.as_str())) {
-                let key = format!("kw:{}", i);
-                return self.next_from_pool(&key, faces);
-            }
-        }
-        let name = level_name(level);
-        if let Some(faces) = self.level_names.get(name) {
-            if !faces.is_empty() {
-                let key = format!("lvl:{}", name);
-                return self.next_from_pool(&key, faces);
-            }
-        }
-        "(・_・;)".to_string()
-    }
 
-    fn next_from_pool(&self, key: &str, pool: &[String]) -> String {
-        if pool.is_empty() {
-            return String::new();
-        }
-        let mut idx = self.pool_idx.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        let i = idx.entry(key.to_string()).or_insert(0);
-        let v = pool[*i % pool.len()].clone();
-        *i += 1;
-        v
-    }
-}
-
-/// Move common subsystem prefixes into the dedicated source column.
-fn split_log_source(message: &str) -> (&str, &str) {
-    const PREFIXES: &[(&str, &str)] = &[
-        ("[ViaProxy] ", "ViaProxy"),
-        ("[NekoGate] ", "NekoGate"),
-        ("[Console] ", "Console"),
-        ("[UDP] ", "UDP"),
-        ("[流量] ", "Traffic"),
-        ("[MusicPlay] ", "MusicPlay"),
-        ("[PlayerKernel] ", "PlayerKernel"),
-    ];
-
-    for (prefix, source) in PREFIXES {
-        if let Some(rest) = message.strip_prefix(prefix) {
-            return (source, rest);
-        }
-    }
-    ("NekoProxy", message)
 }
