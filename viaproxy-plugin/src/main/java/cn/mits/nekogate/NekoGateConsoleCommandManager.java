@@ -30,6 +30,10 @@ final class NekoGateConsoleCommandManager implements NekoGateAPI.ConsoleCommandR
         }
         if (executor == null) throw new IllegalArgumentException("executor is required");
         String key = name.toLowerCase(Locale.ROOT);
+        if (java.util.Set.of("say", "tell", "msg", "w", "kick", "ban", "op", "deop",
+                "unban", "banlist", "list", "help", "quit", "exit").contains(key)) {
+            throw new IllegalArgumentException("Console command name is reserved: " + key);
+        }
         Registration registration = new Registration(description == null ? "" : description, executor);
         if (this.commands.putIfAbsent(key, registration) != null) {
             throw new IllegalStateException("Console command is already registered: " + key);
