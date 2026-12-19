@@ -203,7 +203,7 @@ impl Logger {
         }
         let face = self.pick_face(level, message);
         let line = format!(
-            "[{}] [{:<8}] [{:<12}] [{:<20}] {:<8} {}\\n",
+            "[{}] [{:<8}] [{:<12}] [{:<20}] {:<8} {}\n",
             now_str(),
             level_name(level),
             source,
