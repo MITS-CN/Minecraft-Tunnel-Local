@@ -10,13 +10,14 @@ import java.util.function.Consumer;
 /** Stable public API exposed to trusted NekoGate extensions. */
 public interface NekoGateAPI {
     int API_VERSION = 1;
-    int API_MINOR_VERSION = 7;
+    int API_MINOR_VERSION = 8;
 
     Path dataDirectory();
     EventBus events();
     PlayerService players();
     AuditService audit();
     CommandRegistry commands();
+    ConsoleCommandRegistry consoleCommands();
     PermissionService permissions();
     DisplayNameService displayNames();
     AuthenticationService authentication();
@@ -47,6 +48,17 @@ public interface NekoGateAPI {
                                       List<String> subcommands, CommandExecutor executor) {
             return register(name, permission, description, executor);
         }
+    }
+    interface ConsoleCommandRegistry {
+        Subscription register(String name, String description, ConsoleCommandExecutor executor);
+    }
+    @FunctionalInterface interface ConsoleCommandExecutor {
+        void execute(ConsoleCommandContext context) throws Exception;
+    }
+    interface ConsoleCommandContext {
+        List<String> arguments();
+        String input();
+        void reply(String message);
     }
     @FunctionalInterface interface CommandExecutor { void execute(CommandContext context) throws Exception; }
     interface CommandContext {
