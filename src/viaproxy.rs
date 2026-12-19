@@ -7,6 +7,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::logger::Logger;
+use crate::util::{level_from_str, LVL_ERROR, LVL_INFO, LVL_WARNING};
 
 const VIAPROXY_STARTUP_TIMEOUT: Duration = Duration::from_secs(30);
 const VIAPROXY_CONNECT_TIMEOUT: Duration = Duration::from_millis(200);
@@ -85,7 +86,7 @@ pub fn start_viaproxy(
         for line in BufReader::new(stdout).lines() {
             match line {
                 Ok(line) if !line.is_empty() => {
-                    stdout_logger.info(&format!("[ViaProxy] {}", line));
+                    publish_viaproxy_line(&stdout_logger, &line, false);
                 }
                 Ok(_) => {}
                 Err(error) => {
@@ -113,7 +114,7 @@ pub fn start_viaproxy(
         for line in BufReader::new(stderr).lines() {
             match line {
                 Ok(line) if !line.is_empty() => {
-                    stderr_logger.error(&format!("[ViaProxy stderr] {}", line));
+                    publish_viaproxy_line(&stderr_logger, &line, true);
                 }
                 Ok(_) => {}
                 Err(error) => {
@@ -185,4 +186,66 @@ pub fn stop_viaproxy(mut child: Child, logger: Arc<Logger>) {
     let _ = child.kill();
     let _ = child.wait();
     logger.info("[ViaProxy] 已关闭");
+}
+
+
+/// Parse ViaProxy/Netty's console envelope and send a normalized record to Logger.
+fn publish_viaproxy_line(logger: &Logger, raw: &str, from_stderr: bool) {
+    let mut line = raw.trim_end();
+    let mut level = if from_stderr { LVL_WARNING } else { LVL_INFO };
+    let mut thread_name = if from_stderr { "STDERR" } else { "STDOUT" }.to_string();
+
+    // ViaProxy commonly emits: [time] [thread/LEVEL] (LoggerPrintStream) ...
+    if let Some(rest) = line.strip_prefix('[') {
+        if let Some((_, after_time)) = rest.split_once("] [") {
+            if let Some((header, after_header)) = after_time.split_once(']') {
+                if let Some((thread, level_name)) = header.rsplit_once('/') {
+                    level = level_from_str(level_name);
+                    thread_name = thread.to_string();
+                    line = after_header.trim_start();
+                }
+            }
+        }
+    }
+
+    if let Some(rest) = line.strip_prefix("(LoggerPrintStream) ") {
+        line = rest;
+        if let Some(rest) = line.strip_prefix("[STDOUT]: ") {
+            line = rest;
+        } else if let Some(rest) = line.strip_prefix("[STDERR]: ") {
+            line = rest;
+        }
+    } else if let Some(rest) = line.strip_prefix("(ViaProxy) ") {
+        line = rest;
+    }
+
+    // Netty may write warnings and stack traces directly to stderr.
+    if from_stderr && level == LVL_WARNING {
+        let upper = line.to_ascii_uppercase();
+        if upper.contains("ERROR") || upper.contains("EXCEPTION") || upper.starts_with("CAUSED BY:") {
+            level = LVL_ERROR;
+        } else if upper.contains("WARNING") || upper.contains("WARN") {
+            level = LVL_WARNING;
+        }
+    }
+
+    let (source, message) = split_child_source(line);
+    logger.external(level, source, &thread_name, message);
+}
+
+fn split_child_source(message: &str) -> (&str, &str) {
+    const SOURCES: &[(&str, &str)] = &[
+        ("[NekoGate] ", "NekoGate"),
+        ("[Login-Hall] ", "Login-Hall"),
+        ("[Login] ", "Login"),
+        ("[MusicPlay] ", "MusicPlay"),
+        ("[PlayerKernel] ", "PlayerKernel"),
+        ("[ViaProxy-CommandAPI] ", "CommandAPI"),
+    ];
+    for (prefix, source) in SOURCES {
+        if let Some(rest) = message.strip_prefix(prefix) {
+            return (source, rest);
+        }
+    }
+    ("ViaProxy", message)
 }
