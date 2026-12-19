@@ -27,8 +27,13 @@ fn send_control(request: serde_json::Value) -> Result<serde_json::Value, String>
         .wait_mode(ConnectWaitMode::Timeout(CONNECT_TIMEOUT))
         .connect_sync()
         .map_err(|e| format!("cannot connect to NekoGate IPC endpoint within 3s: {e}"))?;
+    // Windows named pipes do not implement socket-style read/write timeouts.
+    // The Java IPC server enforces a five-second request deadline and closes
+    // the pipe on expiry, which releases a blocked read without this option.
+    #[cfg(not(windows))]
     stream.set_recv_timeout(Some(IO_TIMEOUT))
         .map_err(|e| format!("configure NekoGate IPC read timeout failed: {e}"))?;
+    #[cfg(not(windows))]
     stream.set_send_timeout(Some(IO_TIMEOUT))
         .map_err(|e| format!("configure NekoGate IPC write timeout failed: {e}"))?;
     serde_json::to_writer(&mut stream, &request)
@@ -60,6 +65,9 @@ fn execute(action: &str, fields: serde_json::Value, logger: &Logger) -> String {
             let message = response.get("message").and_then(|v| v.as_str()).unwrap_or("operation completed");
             if ok {
                 logger.info(&format!("[Console] {action}: {message}"));
+                if action == "consoleHelp" && message.is_empty() {
+                    return String::new();
+                }
                 if action == "list" {
                     if let Some(players) = response.get("players").and_then(|v| v.as_array()) {
                         let names = players.iter().filter_map(|v| v.as_str()).collect::<Vec<_>>();
@@ -132,13 +140,21 @@ fn handle_cmd(cmd: &str, _players: &Players, logger: &Logger) -> (String, bool) 
         }
         "banlist" => execute("banlist", serde_json::json!({}), logger),
         "list" => execute("list", serde_json::json!({}), logger),
-        "help" => "[Commands] say <msg> | tell <player> <msg> | kick <player> [reason] | ban <player> [reason] | op <player|uuid> | deop <player|uuid> | unban <player|uuid> | banlist | list | quit".to_string(),
+        "help" => {
+            let builtins = "[Commands] say <msg> | tell <player> <msg> | kick <player> [reason] | ban <player> [reason] | op <player|uuid> | deop <player|uuid> | unban <player|uuid> | banlist | list | quit";
+            let extensions = execute("consoleHelp", serde_json::json!({}), logger);
+            if extensions.is_empty() || extensions == "[ERR] unknown action: consoleHelp" {
+                builtins.to_string()
+            } else {
+                format!("{builtins}\\n[Extension commands]\\n{extensions}")
+            }
+        },
         "quit" | "exit" => {
             let stop = crate::util::pick_text(&logger.texts().stop_msgs);
             logger.info(&stop);
             return (stop, true);
         }
-        _ => "[ERR] 输入 help 查看命令列表".to_string(),
+        _ => execute("consoleCommand", serde_json::json!({ "input": cmd }), logger),
     };
     (response, false)
 }
