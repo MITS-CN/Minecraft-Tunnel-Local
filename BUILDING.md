@@ -7,29 +7,10 @@
 - JDK 25 or newer only if you also install the optional Login-Hall plugin
 - PowerShell on Windows, or Python 3.7+ on Linux/macOS for the ViaProxy updater
 - Internet access to GitHub Releases on first launch (or an existing runtime JAR)
-- The sibling `ViaProxy-CommandAPI` repository, built before NekoGate
 
 ## Prepare dependencies
 
-From the NekoProxy repository root:
-
-```sh
-git clone https://github.com/XD1137/ViaProxy-CommandAPI.git ../ViaProxy-CommandAPI
-gradle -p ../ViaProxy-CommandAPI clean build
-mkdir -p plugins
-cp ../ViaProxy-CommandAPI/build/libs/ViaProxy-CommandAPI-0.1.0-SNAPSHOT.jar plugins/
-```
-
-On Windows PowerShell:
-
-```powershell
-git clone https://github.com/XD1137/ViaProxy-CommandAPI.git ..\\ViaProxy-CommandAPI
-gradle -p ..\\ViaProxy-CommandAPI clean build
-New-Item -ItemType Directory -Force .\\plugins | Out-Null
-Copy-Item ..\\ViaProxy-CommandAPI\\build\\libs\\ViaProxy-CommandAPI-0.1.0-SNAPSHOT.jar .\\plugins\\
-```
-
-The CommandAPI repository currently uses its `main` branch. Build it before building NekoGate; the plugin build checks for the compile-time JAR and reports a direct setup error if it is missing.
+No separate CommandsAPI checkout or plugin JAR is required. The command framework is compiled into the NekoGate ViaProxy plugin. ViaProxy's own runtime JAR is downloaded and verified by NekoProxy at startup.
 
 The NekoGate plugin compiles against the official ViaProxy **3.5.1** API. The runtime ViaProxy JAR is not stored in this repository.
 
@@ -59,7 +40,7 @@ cargo run --release -- --game-listen 0.0.0.0:25566
 
 Use this option together with the standalone [Login-Hall plugin](https://github.com/XD1137/Login-Hall). Install its JAR in the ViaProxy `plugins/` directory; that optional plugin requires Java 25+. Without the plugin and without `--game-listen`, the original single-entry proxy mode remains in effect.
 
-On startup, the NekoGate Gradle build script compiles the plugin and installs its JAR. It does not build the sibling CommandAPI project automatically; that dependency must be built and installed as described above.
+On startup, the NekoGate Gradle build script compiles the plugin, including its embedded CommandsAPI sources, and installs the single NekoGate plugin JAR.
 
 The plugin exposes a local IPC endpoint for the Rust control console: a Windows named pipe or a Unix domain socket. This IPC carries only NekoGate/ViaProxy management messages; Minecraft client and backend traffic remains TCP.
 

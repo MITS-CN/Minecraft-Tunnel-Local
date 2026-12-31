@@ -4,9 +4,9 @@ This file records the intended compatibility baseline for the first-party NekoGa
 
 | Repository / component | Host API / ViaProxy | Java | Notes |
 |---|---|---:|---|
-| Minecraft-Tunnel-Local / NekoGate ViaProxy plugin | ViaProxy 3.5.0+ | 17 | Publishes `cn.mits:nekogate-api:1.6.0`. |
-| ViaProxy-CommandAPI | ViaProxy 3.5.0+ | 17 | Required compile/runtime plugin dependency for NekoGate. |
-| MusicPlay | ViaProxy 3.5.0+ | 17 | Uses the shared CommandAPI `main` branch. |
+| Minecraft-Tunnel-Local / NekoGate ViaProxy plugin | ViaProxy 3.5.1+ | 17 | Publishes `cn.mits:nekogate-api:1.8.0`; embeds CommandsAPI for in-process use. |
+| ViaProxy-CommandAPI (legacy) | ViaProxy 3.5.0+ | 17 | No longer required by NekoGate; retained only for existing consumers until they migrate. |
+| MusicPlay | ViaProxy 3.5.0+ / ViaProxy-CommandAPI | 17 | Still uses the standalone API; migrate its build and plugin dependency to NekoGateChat before retiring the legacy project. |
 | Login | NekoGate Extension API 1.6+ | 17 | Resolves `cn.mits:nekogate-api:1.6.0`. |
 | Name-tag | NekoGate Extension API 1.6+ | 17 | Resolves `cn.mits:nekogate-api:1.6.0`; API is not bundled. |
 | NekoGate-LobbyBridge | NekoGate Extension API 1.6+ | 17 | Resolves `cn.mits:nekogate-api:1.6.0`; API is not bundled. |

@@ -310,7 +310,7 @@ fn split_child_source(message: &str) -> (&str, &str) {
         ("[NameTag] ", "NameTag"),
         ("[MusicPlay] ", "MusicPlay"),
         ("[PlayerKernel] ", "PlayerKernel"),
-        ("[ViaProxy-CommandAPI] ", "CommandAPI"),
+        ("[NekoGate][CommandsAPI] ", "CommandAPI"),
     ];
     for (prefix, source) in SOURCES {
         if let Some(rest) = message.strip_prefix(prefix) {
