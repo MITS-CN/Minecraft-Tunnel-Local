@@ -304,6 +304,8 @@ fn normalize_thread_name(thread: &str) -> String {
 
 fn split_child_source(message: &str) -> (&str, &str) {
     const SOURCES: &[(&str, &str)] = &[
+        // Match legacy embedded command output before the generic NekoGate prefix.
+        ("[NekoGate][CommandsAPI] ", "CommandAPI"),
         ("[NekoGate]", "NekoGate"),
         ("[Login-Hall] ", "Login-Hall"),
         ("[Login] ", "Login"),
@@ -315,8 +317,7 @@ fn split_child_source(message: &str) -> (&str, &str) {
         // the message body.
         ("[PlayerKernel][Commands]", "PlayerKernel"),
         ("[PlayerKernel] ", "PlayerKernel"),
-        // Keep classifying output from the earlier embedded and standalone runtimes.
-        ("[NekoGate][CommandsAPI] ", "CommandAPI"),
+        // Keep classifying output from the earlier standalone runtime.
         ("[ViaProxy-CommandAPI] ", "CommandAPI"),
     ];
     for (prefix, source) in SOURCES {
