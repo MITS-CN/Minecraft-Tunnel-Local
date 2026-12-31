@@ -48,7 +48,7 @@ Rust 代理负责接入客户端、跟踪连接状态和统计流量；ViaProxy 
 - **Java**：基础 NekoProxy / NekoGate 功能需要 JDK 17 或更高版本。只有选择安装独立的 Login-Hall 大厅插件时，才需要 Java 25 或更高版本。
 - **ViaProxy**：启动时自动从官方 GitHub Releases 下载最新稳定版（编译 API 基线为 3.5.1），并检查更新；仓库不存储 ViaProxy 成品 JAR。首次启动需要访问 GitHub Releases。
 - **Gradle 构建环境**：首次启动时，项目会调用 `scripts/build-viaproxy-plugin.ps1`（Windows）或 `scripts/build-viaproxy-plugin.sh`（Linux / macOS）自动构建 NekoGate 插件；构建脚本会自动下载 Gradle，无需预装。
-- **ViaProxy-CommandAPI**：NekoGate 运行时依赖独立的 `ViaProxy-CommandAPI` 插件。必须先构建并将 `ViaProxy-CommandAPI-0.1.0-SNAPSHOT.jar` 安装到 ViaProxy 的 `plugins/` 目录，再安装 NekoGate 插件。
+- **内置 CommandsAPI**：命令注册、权限检查、Brigadier 命令树合并、指令分发和 Tab 补全已内置在 NekoGate 插件中，无需单独构建或安装额外插件。
 
 ## 快速开始
 
@@ -59,41 +59,21 @@ git clone https://github.com/MITS-CN/Minecraft-Tunnel-Local.git
 cd Minecraft-Tunnel-Local
 ```
 
-### 2. 准备共享命令 API
-
-NekoGate 依赖独立的 ViaProxy-CommandAPI；在项目同级目录克隆并构建其 `main` 分支。ViaProxy 本体会在 NekoProxy 启动时自动下载/更新：
-
-```sh
-git clone https://github.com/XD1137/ViaProxy-CommandAPI.git ../ViaProxy-CommandAPI
-gradle -p ../ViaProxy-CommandAPI clean build
-mkdir -p plugins
-cp ../ViaProxy-CommandAPI/build/libs/ViaProxy-CommandAPI-0.1.0-SNAPSHOT.jar plugins/
-```
-
-Windows PowerShell：
-
-```powershell
-git clone https://github.com/XD1137/ViaProxy-CommandAPI.git ..\\ViaProxy-CommandAPI
-gradle -p ..\\ViaProxy-CommandAPI clean build
-New-Item -ItemType Directory -Force .\\plugins | Out-Null
-Copy-Item ..\\ViaProxy-CommandAPI\\build\\libs\\ViaProxy-CommandAPI-0.1.0-SNAPSHOT.jar .\\plugins\\
-```
-
-### 3. 构建
+### 2. 构建
 
 ```sh
 cargo build --release
 ```
 
-首次启动时会按需构建并安装 NekoGate 插件；这一步不会替代前面单独构建和安装 ViaProxy-CommandAPI。
+首次启动时会按需构建并安装 NekoGate 插件；CommandsAPI 已随插件一起构建，无需额外准备。
 
-### 4. 启动
+### 3. 启动
 
 ```sh
 cargo run --release -- --target 127.0.0.1:25570
 ```
 
-启动时先检查并更新 ViaProxy 官方最新稳定 Release（编译 API 固定为 3.5.1），再构建 NekoGate 插件并复制到 `plugins/`，最后启动 ViaProxy。下载前会校验 GitHub Release 提供的 SHA-256、文件大小和 JAR 主类；更新前备份旧 JAR，更新失败时保留旧版本。首次启动如果下载失败且没有可用 JAR，程序会停止并报告错误。必须将 `--target` 替换为真实后端地址；如果后端与代理运行在同一台机器，后端端口不能与代理公开监听端口冲突。ViaProxy-CommandAPI 是必需运行时依赖，必须先完成构建并放入 `plugins/`。
+启动时先检查并更新 ViaProxy 官方最新稳定 Release（编译 API 固定为 3.5.1），再构建 NekoGate 插件并复制到 `plugins/`，最后启动 ViaProxy。下载前会校验 GitHub Release 提供的 SHA-256、文件大小和 JAR 主类；更新前备份旧 JAR，更新失败时保留旧版本。首次启动如果下载失败且没有可用 JAR，程序会停止并报告错误。必须将 `--target` 替换为真实后端地址；如果后端与代理运行在同一台机器，后端端口不能与代理公开监听端口冲突。CommandsAPI 已嵌入 NekoGate 插件，运行时只需安装 `nekogate-viaproxy-plugin.jar`。
 
 如需禁用自动更新，可设置环境变量 `NEKOGATE_DISABLE_VIAPROXY_AUTO_UPDATE=1`；禁用时必须已有运行目录下的 `ViaProxy.jar`。运行时 JAR、更新状态文件和备份均为本地文件，不会提交到 Git。
 
@@ -217,7 +197,7 @@ help
 
 ## NekoGate 独立账号认证
 
-NekoGate 的 `/ng` 命令树和 NekoGate 扩展命令注册现在统一使用独立的 ViaProxy-CommandAPI。`/ng register`、`/ng login` 等认证命令仍由 NekoGate 的连接级认证处理器执行；`/ng start` 和 `/ng exit` 继续交给可选的 Login-Hall 连接处理器，避免大厅切换被 API 截断。扩展注册的独立根命令则由共享 API 负责命令树、权限过滤、执行和 Tab 补全。
+NekoGate 的 `/ng` 命令树和 NekoGate 扩展命令注册现在统一使用 NekoGate 内置 CommandsAPI。`/ng register`、`/ng login` 等认证命令仍由 NekoGate 的连接级认证处理器执行；`/ng start` 和 `/ng exit` 继续交给可选的 Login-Hall 连接处理器，避免大厅切换被 API 截断。扩展注册的独立根命令则由共享 API 负责命令树、权限过滤、执行和 Tab 补全。
 
 NekoGate 提供一套只运行在 ViaProxy 插件内的独立账号系统，与后端 Minecraft 登录、AuthMe 或其他服务端登录插件互不干扰。它不控制玩家能否进入服务器，只用于验证 NekoGate 自己的扩展命令/API 权限。服务器原有的 `/login`、`/register` 等命令仍会正常转发给后端。
 

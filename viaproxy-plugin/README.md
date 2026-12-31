@@ -4,7 +4,7 @@ This project builds the NekoGate management, chat, audit, authentication, and Ja
 
 NekoProxy does not require Login-Hall. Its second TCP entry point is disabled by default and is enabled only with `--game-listen`. If Login-Hall is not installed and that option is omitted, NekoProxy keeps its original single-listener behavior.
 
-The plugin receives local NekoGate console messages and sends a Minecraft 1.19.1-base System Chat packet through ViaVersion's VersionedPacketTransformer. ViaVersion performs client-version translation; Rust no longer guesses packet IDs or chat encodings. The in-game command tree, command dispatch, and completion packet handling are provided by the required ViaProxy-CommandAPI plugin.
+The plugin receives local NekoGate console messages and sends a Minecraft 1.19.1-base System Chat packet through ViaVersion's VersionedPacketTransformer. ViaVersion performs client-version translation; Rust no longer guesses packet IDs or chat encodings. The command model, registry, player-session store, Brigadier tree merger, command dispatch, and completion packet handling are embedded in this NekoGate plugin; no second ViaProxy plugin is required.
 
 ## Diagnostic logs
 
@@ -21,17 +21,11 @@ Packet-injection failures include the full Java stack trace and context such as 
 
 ## Build
 
-Requires JDK 17+, Gradle, and a built ViaProxy-CommandAPI JAR. Compilation uses ViaProxy 3.5.1 from the ViaVersion Maven repository:
+Requires JDK 17+ and Gradle. Compilation uses the pinned ViaProxy 3.5.1 API from the ViaVersion Maven repository:
 
-    git -C ../ViaProxy-CommandAPI checkout feature/command-api-core
-    gradle -p viaproxy-plugin clean build -PcommandApiJar=../../ViaProxy-CommandAPI/build/libs/ViaProxy-CommandAPI-0.1.0-SNAPSHOT.jar
+    gradle -p viaproxy-plugin clean build
 
-The resulting JARs are:
-
-- `viaproxy-plugin/build/libs/nekogate-viaproxy-plugin.jar`
-- `../ViaProxy-CommandAPI/build/libs/ViaProxy-CommandAPI-0.1.0-SNAPSHOT.jar`
-
-Install both JARs in ViaProxy's `plugins/` directory. ViaProxy loads CommandAPI first because NekoGate declares it as a required plugin dependency. The API JAR is compile-only and is not shaded into NekoGate. The plugin control listener binds only to loopback on port 25626.
+The resulting runnable plugin is `viaproxy-plugin/build/libs/nekogate-viaproxy-plugin.jar`. Install this single JAR in ViaProxy's `plugins/` directory. CommandsAPI is initialized and shut down by `ViaProxyChatPlugin`; there is no separate CommandsAPI plugin descriptor or dependency JAR. The public NekoGate extension API artifact remains available through the `apiJar` Gradle task.
 
 ## Player activity audit log
 
@@ -144,11 +138,11 @@ Players run this command as `/hello`. Arguments are available through `context.a
 
 ### Client-side command completion
 
-Extension commands registered with `api.commands().register(...)` are bridged into the shared ViaProxy-CommandAPI registry. The shared API owns the Declare Commands packet codec, merges proxy commands with the backend Brigadier tree, and handles command execution and completion requests. NekoGate's permission service is installed as the shared API permission resolver, so players without the required permission do not receive extension command roots in their command tree or tab suggestions.
+Extension commands registered with `api.commands().register(...)` are bridged into the shared embedded CommandsAPI registry. The embedded API owns the Declare Commands packet codec, merges proxy commands with the backend Brigadier tree, and handles command execution and completion requests. NekoGate's permission service is installed as the embedded API permission resolver, so players without the required permission do not receive extension command roots in their command tree or tab suggestions.
 
-The NekoGate extension API currently exposes literal subcommand metadata through the `register(..., List<String> subcommands, ...)` overload. The bridge publishes those literals and accepts the remaining input as an argument string for the existing extension executor. Rich typed arguments and custom dynamic suggestions are available to consumers using ViaProxy-CommandAPI directly; they are not yet exposed by the NekoGate extension API.
+The NekoGate extension API currently exposes literal subcommand metadata through the `register(..., List<String> subcommands, ...)` overload. The bridge publishes those literals and accepts the remaining input as an argument string for the existing extension executor. Rich typed arguments and custom dynamic suggestions are available to consumers using embedded CommandsAPI directly; they are not yet exposed by the NekoGate extension API.
 
-NekoGate's built-in `/ng` syntax is also declared through the shared command tree. Execution of authentication subcommands remains in NekoGate's connection-aware authentication handler. The `start` and `exit` branches deliberately have no shared executor and pass through to Login-Hall, which continues to own lobby/game transfers. Backend command trees are preserved; unsupported parser layouts are forwarded unchanged by the shared API.
+NekoGate's built-in `/ng` syntax is also declared through the embedded command tree. Execution of authentication subcommands remains in NekoGate's connection-aware authentication handler. The `start` and `exit` branches deliberately have no shared executor and pass through to Login-Hall, which continues to own lobby/game transfers. Backend command trees are preserved; unsupported parser layouts are forwarded unchanged by the shared API.
 
 ### Registering a console command
 
