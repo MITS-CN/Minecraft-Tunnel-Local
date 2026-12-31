@@ -37,8 +37,8 @@ public final class CommandAPI {
     public static CommandAPI get() {
         CommandAPI current = instance;
         if (current == null) {
-            throw new IllegalStateException("ViaProxy-CommandAPI is not initialized; "
-                    + "declare 'ViaProxy-CommandAPI' in viaproxy.yml depends");
+            throw new IllegalStateException("PlayerKernel command services are not initialized; "
+                    + "declare 'PlayerKernel' in viaproxy.yml depends");
         }
         return current;
     }
