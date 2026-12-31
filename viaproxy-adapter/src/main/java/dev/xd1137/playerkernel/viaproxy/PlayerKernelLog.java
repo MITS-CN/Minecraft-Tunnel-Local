@@ -81,8 +81,8 @@ final class PlayerKernelLog {
 
     /**
      * Logs inbound PLAY packets only when the opt-in packet trace is enabled.
-     * Payload bytes are never dumped; the two protocol-777 rotation decoders
-     * expose their semantic fields for focused integration diagnostics.
+     * Payload bytes are never dumped; protocol-777 rotation and chunk-unload
+     * decoders expose selected semantic fields for focused integration diagnostics.
      */
     static void inboundPacket(final PacketEnvelope<Packet> envelope, final String playerName) {
         if (!TRACE_PACKETS || envelope.protocolState() != ProtocolState.PLAY) {
@@ -112,6 +112,9 @@ final class PlayerKernelLog {
                     .append(" headYawRaw=").append(Byte.toUnsignedInt(headRotation.headYaw()))
                     .append(" headYawDegrees=")
                     .append(String.format(Locale.ROOT, "%.3f", headRotation.headYawDegrees()));
+        } else if (packet instanceof S2CPlayForgetLevelChunkPacket unload) {
+            detail.append(" chunkX=").append(unload.chunkX())
+                    .append(" chunkZ=").append(unload.chunkZ());
         }
 
         write("PACKET", envelope.sessionId(), playerName, "INBOUND", detail.toString());
