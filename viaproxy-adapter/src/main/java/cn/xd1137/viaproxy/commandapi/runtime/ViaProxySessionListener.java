@@ -63,11 +63,10 @@ final class ViaProxySessionListener implements AutoCloseable {
                 connection.getClientVersion().getVersion(),
                 System.currentTimeMillis()
         );
-        CommandAPI.get().sessions().register(session);
-
         // Capture the store so a delayed channel-close callback remains safe
         // after PlayerKernel begins shutting down its command runtime.
         var sessions = CommandAPI.get().sessions();
+        sessions.register(session);
         connection.getC2P().closeFuture().addListener((ChannelFutureListener) future ->
                 sessions.find(playerId)
                         .filter(current -> current.sender() == connection)
