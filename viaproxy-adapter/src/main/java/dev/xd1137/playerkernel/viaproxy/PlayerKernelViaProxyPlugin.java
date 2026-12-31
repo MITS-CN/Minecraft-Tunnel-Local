@@ -1,5 +1,6 @@
 package dev.xd1137.playerkernel.viaproxy;
 
+import cn.xd1137.viaproxy.commandapi.runtime.CommandApiRuntime;
 import dev.xd1137.playerkernel.session.BackendSessionRegistry;
 import net.raphimc.viaproxy.ViaProxy;
 import net.raphimc.viaproxy.plugins.ViaProxyPlugin;
@@ -11,6 +12,8 @@ import java.util.function.Consumer;
 
 /** ViaProxy entry point that exposes the PlayerKernel backend session manager. */
 public final class PlayerKernelViaProxyPlugin extends ViaProxyPlugin {
+    private final CommandApiRuntime commandApiRuntime = new CommandApiRuntime();
+
     private static final BackendSessionRegistry<net.raphimc.netminecraft.packet.Packet> SESSION_REGISTRY =
             new BackendSessionRegistry<>();
     private static final ViaProxyBackendSessionManager SESSION_MANAGER =
@@ -28,6 +31,7 @@ public final class PlayerKernelViaProxyPlugin extends ViaProxyPlugin {
 
     @Override
     public void onEnable() {
+        commandApiRuntime.enable();
         PlayerKernelLog.plugin(
                 "ENABLED",
                 "backend-session-api=ready packet-trace=" + PlayerKernelLog.packetTraceEnabled()
@@ -41,6 +45,7 @@ public final class PlayerKernelViaProxyPlugin extends ViaProxyPlugin {
 
     @Override
     public void onDisable() {
+        commandApiRuntime.close();
         SESSION_MANAGER.closeAll().whenComplete((ignored, error) -> {
             if (error != null) {
                 PlayerKernelLog.plugin("SHUTDOWN_FAILED", "error=" + error);

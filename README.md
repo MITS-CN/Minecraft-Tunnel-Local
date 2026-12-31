@@ -161,6 +161,33 @@ as an integration smoke test. Applications can create additional named sessions
 through the manager. The manager closes all sessions when the ViaProxy plugin is
 disabled.
 
+## Embedded CommandsAPI
+
+The command framework previously maintained in the standalone
+[ViaProxy-CommandAPI](https://github.com/XD1137/ViaProxy-CommandAPI) project is now
+part of the ViaProxy adapter. It is initialized and shut down by the existing
+`PlayerKernelViaProxyPlugin` lifecycle; no second plugin jar or separate
+`ViaProxy-CommandAPI` installation is required.
+
+The public API retains the `cn.xd1137.viaproxy.commandapi` package to avoid
+needlessly changing consumer source imports. Other ViaProxy plugins that use it
+should declare PlayerKernel as a dependency in their `viaproxy.yml`:
+
+```yaml
+depends:
+  - "PlayerKernel"
+```
+
+The shared service is available through `CommandAPI.get()`. It provides the
+owner-aware command registry, player-session store, permission resolver,
+dispatcher, Brigadier command-tree merge, local command dispatch, and tab
+completion bridge. Command registration remains opt-in: PlayerKernel does not
+register application-specific commands itself.
+
+The command framework's unit tests now run as part of
+`:viaproxy-adapter:test`, against the same ViaProxy runtime jar used to compile
+the adapter.
+
 ## ViaProxy adapter
 
 The optional `:viaproxy-adapter` module binds the core transport SPI to ViaProxy's
