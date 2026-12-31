@@ -23,7 +23,7 @@ public final class BrigadierCommandPacketCodec {
     private static final boolean DEBUG = Boolean.getBoolean("viaproxy.commandapi.debug");
 
     private static void debug(String message) {
-        if (DEBUG) System.err.println("[ViaProxy-CommandAPI][DEBUG] " + message);
+        if (DEBUG) System.err.println("[NekoGate][CommandsAPI][DEBUG] " + message);
     }
 
     private static String hex(byte[] bytes) {

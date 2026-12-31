@@ -29,7 +29,7 @@ final class CommandTreePacketHandler extends PacketHandler {
     private static final boolean DEBUG = Boolean.getBoolean("viaproxy.commandapi.debug");
 
     private static void debug(String message) {
-        if (DEBUG) System.err.println("[ViaProxy-CommandAPI][DEBUG] " + message);
+        if (DEBUG) System.err.println("[NekoGate][CommandsAPI][DEBUG] " + message);
     }
 
     CommandTreePacketHandler(ProxyConnection proxyConnection) {
@@ -84,7 +84,7 @@ final class CommandTreePacketHandler extends PacketHandler {
             }
         } catch (RuntimeException exception) {
             // Keep the original backend payload on every unsupported or invalid case.
-            System.err.println("[ViaProxy-CommandAPI] Could not inject command tree: "
+            System.err.println("[NekoGate][CommandsAPI] Could not inject command tree: "
                     + exception.getMessage());
             if (DEBUG) exception.printStackTrace(System.err);
         }
@@ -141,7 +141,7 @@ final class CommandTreePacketHandler extends PacketHandler {
                 return false;
             }
             if (result != CommandDispatchResult.EXECUTED) {
-                System.err.println("[ViaProxy-CommandAPI] Command " + commandLine
+                System.err.println("[NekoGate][CommandsAPI] Command " + commandLine
                         + " was not executed: " + result);
             }
             // Consume plugin-owned branches, including permission and execution failures.
