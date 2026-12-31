@@ -34,11 +34,12 @@ Completed:
 2. ViaProxy adapter using the verified secondary-connection construction path.
 3. Packet event dispatch for decoded packets and raw/unknown packets.
 4. Explicit session lifecycle, session creation, subscriptions, and outbound packet APIs.
+5. Shared ViaProxy command runtime with Brigadier tree merging, dispatch, permission checks, and contextual completion, integrated into the PlayerKernel plugin and artifact.
 
 In progress:
-5. Compile and validate LOGIN/CONFIGURATION on the formal adapter against the pinned ViaProxy runtime and a real backend.
-6. Validate opt-in PLAY packet routing, sustained traffic, and isolation against real clients/backends.
-7. Document supported protocol/runtime combinations and compatibility boundaries.
+6. Compile and validate LOGIN/CONFIGURATION on the formal adapter against the pinned ViaProxy runtime and a real backend.
+7. Validate opt-in PLAY packet routing, sustained traffic, and isolation against real clients/backends.
+8. Document supported protocol/runtime combinations and compatibility boundaries.
 
 ## Session core
 
@@ -161,32 +162,58 @@ as an integration smoke test. Applications can create additional named sessions
 through the manager. The manager closes all sessions when the ViaProxy plugin is
 disabled.
 
-## Embedded CommandsAPI
+## Integrated command runtime
 
-The command framework previously maintained in the standalone
-[ViaProxy-CommandAPI](https://github.com/XD1137/ViaProxy-CommandAPI) project is now
-part of the ViaProxy adapter. It is initialized and shut down by the existing
-`PlayerKernelViaProxyPlugin` lifecycle; no second plugin jar or separate
-`ViaProxy-CommandAPI` installation is required.
+The ViaProxy adapter now hosts the shared command API that previously lived in
+the standalone ViaProxy-CommandAPI runtime plugin. There is one artifact to
+install: `PlayerKernel-ViaProxy-<version>.jar` contains the PlayerKernel core,
+the ViaProxy adapter, and the command API under
+`dev.xd1137.playerkernel.viaproxy.command`. Do not install the legacy
+ViaProxy-CommandAPI jar alongside it.
 
-The public API retains the `cn.xd1137.viaproxy.commandapi` package to avoid
-needlessly changing consumer source imports. Other ViaProxy plugins that use it
-should declare PlayerKernel as a dependency in their `viaproxy.yml`:
+`PlayerKernelViaProxyPlugin` owns the command service lifecycle. On enable it
+initializes the API and registers the command tree and dispatch packet hooks;
+on disable it removes those hooks, shuts down the API, and clears transient
+command sessions. Dependent plugins must not call `CommandAPI.initialize()` or
+`CommandAPI.shutdown()` themselves. They declare PlayerKernel as a ViaProxy
+dependency in `viaproxy.yml`:
 
 ```yaml
 depends:
   - "PlayerKernel"
 ```
 
-The shared service is available through `CommandAPI.get()`. It provides the
-owner-aware command registry, player-session store, permission resolver,
-dispatcher, Brigadier command-tree merge, local command dispatch, and tab
-completion bridge. Command registration remains opt-in: PlayerKernel does not
-register application-specific commands itself.
+ViaProxy wires the dependent plugin's class loader to PlayerKernel so
+`CommandAPI.get()` resolves the same initialized instance. The equivalent
+typed entry point is `PlayerKernelViaProxyPlugin.commands()`. Dependent plugins
+compile against `PlayerKernel-ViaProxy-<version>.jar` with a compile-only
+dependency and must not bundle it.
 
-The command framework's unit tests now run as part of
-`:viaproxy-adapter:test`, against the same ViaProxy runtime jar used to compile
-the adapter.
+```java
+import dev.xd1137.playerkernel.viaproxy.command.ArgumentKind;
+import dev.xd1137.playerkernel.viaproxy.command.CommandRegistry;
+import dev.xd1137.playerkernel.viaproxy.command.CommandSpec;
+import dev.xd1137.playerkernel.viaproxy.PlayerKernelViaProxyPlugin;
+
+// In the dependent plugin's onEnable(), after PlayerKernel is enabled:
+CommandRegistry.Registration registration = PlayerKernelViaProxyPlugin.commands()
+        .commands()
+        .register("MyPlugin", CommandSpec.command("hello")
+                .literal("echo", echo -> echo.argument("text", ArgumentKind.GREEDY_STRING, text ->
+                        text.executes(context -> System.out.println(context.requireArgument("text")))))
+                .build());
+
+// In the dependent plugin's onDisable():
+registration.close();
+```
+
+Root commands are checked against the resolver installed with
+`CommandAPI.setPermissionProvider(...)`; unpermitted roots are neither injected
+nor dispatched. `CommandAPI.dispatcher()` remains available for transport-free
+dispatch and completion tests, and `CommandAPI.sessions()` stores transient
+player sessions. Both registrations and runtime dispatch are covered by the
+adapter's JUnit suite. Command diagnostics use the `[PlayerKernel][Commands]`
+prefix; set `-Dplayerkernel.commands.debug=true` to enable packet-level tracing.
 
 ## ViaProxy adapter
 

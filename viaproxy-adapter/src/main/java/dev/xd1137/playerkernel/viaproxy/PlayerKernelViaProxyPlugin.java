@@ -1,7 +1,8 @@
 package dev.xd1137.playerkernel.viaproxy;
 
-import cn.xd1137.viaproxy.commandapi.runtime.CommandApiRuntime;
 import dev.xd1137.playerkernel.session.BackendSessionRegistry;
+import dev.xd1137.playerkernel.viaproxy.command.CommandAPI;
+import dev.xd1137.playerkernel.viaproxy.command.runtime.CommandRuntime;
 import net.raphimc.viaproxy.ViaProxy;
 import net.raphimc.viaproxy.plugins.ViaProxyPlugin;
 import net.raphimc.viaproxy.plugins.events.ClientLoggedInEvent;
@@ -12,12 +13,12 @@ import java.util.function.Consumer;
 
 /** ViaProxy entry point that exposes the PlayerKernel backend session manager. */
 public final class PlayerKernelViaProxyPlugin extends ViaProxyPlugin {
-    private final CommandApiRuntime commandApiRuntime = new CommandApiRuntime();
-
     private static final BackendSessionRegistry<net.raphimc.netminecraft.packet.Packet> SESSION_REGISTRY =
             new BackendSessionRegistry<>();
     private static final ViaProxyBackendSessionManager SESSION_MANAGER =
             new ViaProxyBackendSessionManager(SESSION_REGISTRY);
+    private final CommandRuntime commandRuntime = new CommandRuntime();
+    private Consumer<ClientLoggedInEvent> probeListener;
 
     /** Registry of independently managed secondary backend sessions. */
     public static BackendSessionRegistry<net.raphimc.netminecraft.packet.Packet> sessions() {
@@ -29,23 +30,40 @@ public final class PlayerKernelViaProxyPlugin extends ViaProxyPlugin {
         return SESSION_MANAGER;
     }
 
+    /**
+     * Shared command service, available while this ViaProxy plugin is enabled.
+     * Dependent plugins declaring PlayerKernel as a ViaProxy dependency see
+     * the same instance through their own class loader.
+     */
+    public static CommandAPI commands() {
+        return CommandAPI.get();
+    }
+
     @Override
     public void onEnable() {
-        commandApiRuntime.enable();
+        commandRuntime.start();
         PlayerKernelLog.plugin(
                 "ENABLED",
-                "backend-session-api=ready packet-trace=" + PlayerKernelLog.packetTraceEnabled()
+                "backend-session-api=ready commands=ready packet-trace=" + PlayerKernelLog.packetTraceEnabled()
                         + " config=plugins/NekoGate/config.properties"
         );
-        ViaProxy.EVENT_MANAGER.register(
-                (Consumer<ClientLoggedInEvent>) event -> this.startDefaultProbe(event.getProxyConnection()),
-                ClientLoggedInEvent.class
-        );
+        probeListener = event -> this.startDefaultProbe(event.getProxyConnection());
+        try {
+            ViaProxy.EVENT_MANAGER.register(probeListener, ClientLoggedInEvent.class);
+        } catch (final RuntimeException | Error failure) {
+            probeListener = null;
+            commandRuntime.close();
+            throw failure;
+        }
     }
 
     @Override
     public void onDisable() {
-        commandApiRuntime.close();
+        if (probeListener != null) {
+            ViaProxy.EVENT_MANAGER.unregister(probeListener, ClientLoggedInEvent.class);
+            probeListener = null;
+        }
+        commandRuntime.close();
         SESSION_MANAGER.closeAll().whenComplete((ignored, error) -> {
             if (error != null) {
                 PlayerKernelLog.plugin("SHUTDOWN_FAILED", "error=" + error);
