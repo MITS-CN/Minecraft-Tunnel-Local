@@ -185,12 +185,14 @@ Play KeepAlive. The session remains alive in PLAY until the backend or primary c
 connection closes.
 
 The secondary NetMinecraft registry also receives isolated protocol 777
-(`26.3`) decoders for `S2C_LOGIN`, `S2C_MOVE_ENTITY_ROT`, and `S2C_ROTATE_HEAD`.
-NetMinecraft maps these packet IDs but its default registry does not install their
-decoders. The additions are installed only on the secondary channel. The two PLAY
-rotation decoders preserve their raw Angle bytes and expose degree helpers; all other
-unregistered PLAY packets continue through the event API as `UnknownPacket` envelopes
-with their mapped type (when known), packet ID, and raw payload intact.
+(`26.3`) decoders for `S2C_LOGIN`, `S2C_MOVE_ENTITY_ROT`, `S2C_ROTATE_HEAD`, and
+`S2C_FORGET_LEVEL_CHUNK`. NetMinecraft maps these packet IDs but its default registry
+does not install their decoders. The additions are installed only on the secondary
+channel. The two PLAY rotation decoders preserve their raw Angle bytes and expose
+degree helpers. The chunk-unload decoder reads the wire fields in order (`chunkZ`,
+then `chunkX`) and exposes both coordinates. Other unregistered PLAY packets continue
+through the event API as `UnknownPacket` envelopes with their mapped type (when known),
+packet ID, and raw payload intact.
 
 The independent STATUS round-trip and LOGIN/CONFIGURATION/PLAY adapter
 have been exercised against the local ViaProxy runtime. The adapter CI also compiles
