@@ -2,6 +2,9 @@ package dev.xd1137.playerkernel.viaproxy;
 
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.Unpooled;
+import net.raphimc.netminecraft.constants.ConnectionState;
+import net.raphimc.netminecraft.constants.MCPackets;
+import net.raphimc.netminecraft.constants.PacketDirection;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -67,6 +70,8 @@ class PlayPacketDecoderTest {
     }
     @Test
     void forgetLevelChunkReadsProtocol777FieldsInWireOrder() {
+        assertEquals(MCPackets.S2C_FORGET_LEVEL_CHUNK,
+                MCPackets.getPacket(ConnectionState.PLAY, PacketDirection.CLIENTBOUND, 777, 0x26));
         final ByteBuf payload = Unpooled.buffer();
         try {
             // Protocol 777 sends chunk Z first, then chunk X.
