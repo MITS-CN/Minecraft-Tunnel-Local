@@ -80,7 +80,7 @@ final class NekoGateApiImpl implements NekoGateAPI {
                     + (accepted ? "accepted" : "send_failed"));
         };
         // Authentication commands remain in NekoGate's connection-aware handler.
-        // Extension command roots are registered and executed by NekoGate's embedded CommandsAPI.
+        // Extension command roots are registered and executed by PlayerKernel's command API.
         return this.authentication.handleCommand(player, input, sessionId, reply);
     }
     void openAuthSession(String sessionId) { this.authentication.openConnection(sessionId); }

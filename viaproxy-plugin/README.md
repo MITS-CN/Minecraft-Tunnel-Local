@@ -4,7 +4,7 @@ This project builds the NekoGate management, chat, audit, authentication, and Ja
 
 NekoProxy does not require Login-Hall. Its second TCP entry point is disabled by default and is enabled only with `--game-listen`. If Login-Hall is not installed and that option is omitted, NekoProxy keeps its original single-listener behavior.
 
-The plugin receives local NekoGate console messages and sends a Minecraft 1.19.1-base System Chat packet through ViaVersion's VersionedPacketTransformer. ViaVersion performs client-version translation; Rust no longer guesses packet IDs or chat encodings. The command model, registry, player-session store, Brigadier tree merger, command dispatch, and completion packet handling are embedded in this NekoGate plugin; no second ViaProxy plugin is required.
+The plugin receives local NekoGate console messages and sends a Minecraft 1.19.1-base System Chat packet through ViaVersion's VersionedPacketTransformer. ViaVersion performs client-version translation; Rust no longer guesses packet IDs or chat encodings. The in-game command tree, command dispatch, and completion packet handling are provided by the required PlayerKernel ViaProxy plugin, which now includes the shared command runtime.
 
 ## Diagnostic logs
 
@@ -21,11 +21,22 @@ Packet-injection failures include the full Java stack trace and context such as 
 
 ## Build
 
-Requires JDK 17+ and Gradle. Compilation uses the pinned ViaProxy 3.5.1 API from the ViaVersion Maven repository:
+Requires JDK 21+, Gradle, the sibling PlayerKernel checkout, and a ViaProxy runtime JAR. The PlayerKernel ViaProxy adapter is built with a Java 21 toolchain against the `ViaProxy.jar` it will run with; build it before NekoGate:
 
-    gradle -p viaproxy-plugin clean build
+    git clone https://github.com/XD1137/PlayerKernel.git ../PlayerKernel
+    gradle -p ../PlayerKernel -PviaProxyJar="$(pwd)/ViaProxy.jar" :viaproxy-adapter:build
+    gradle -p viaproxy-plugin clean build -PplayerKernelJar=../../PlayerKernel/viaproxy-adapter/build/libs/PlayerKernel-ViaProxy-0.1.0-SNAPSHOT.jar
 
-The resulting runnable plugin is `viaproxy-plugin/build/libs/nekogate-viaproxy-plugin.jar`. Install this single JAR in ViaProxy's `plugins/` directory. CommandsAPI is initialized and shut down by `ViaProxyChatPlugin`; there is no separate CommandsAPI plugin descriptor or dependency JAR. The public NekoGate extension API artifact remains available through the `apiJar` Gradle task.
+`-PviaProxyJar` must be the absolute path to the runtime `ViaProxy.jar` (or otherwise resolve correctly from the PlayerKernel project). The NekoGate plugin compiles against the official ViaProxy 3.5.1 API from the ViaVersion Maven repository and downloads that compile-time JAR itself; it does not build PlayerKernel.
+
+The resulting JARs are:
+
+- `viaproxy-plugin/build/libs/nekogate-viaproxy-plugin.jar`
+- `../PlayerKernel/viaproxy-adapter/build/libs/PlayerKernel-ViaProxy-0.1.0-SNAPSHOT.jar`
+
+Install both JARs in ViaProxy's `plugins/` directory. ViaProxy loads PlayerKernel first because NekoGate declares it as a required plugin dependency. The PlayerKernel adapter JAR is compile-only for NekoGate and is not shaded into NekoGate; it is the PlayerKernel ViaProxy plugin and bundles the shared command runtime. `ViaProxy-CommandAPI` is no longer installed separately. The plugin control listener binds only to loopback on port 25626.
+
+The CI workflows check out `XD1137/PlayerKernel` at `main`, build `:viaproxy-adapter` with `-PviaProxyJar`, and install both JARs. The PlayerKernel changes that integrate the command runtime must be available on that branch before those jobs can succeed.
 
 ## Player activity audit log
 
@@ -138,11 +149,11 @@ Players run this command as `/hello`. Arguments are available through `context.a
 
 ### Client-side command completion
 
-Extension commands registered with `api.commands().register(...)` are bridged into the shared embedded CommandsAPI registry. The embedded API owns the Declare Commands packet codec, merges proxy commands with the backend Brigadier tree, and handles command execution and completion requests. NekoGate's permission service is installed as the embedded API permission resolver, so players without the required permission do not receive extension command roots in their command tree or tab suggestions.
+Extension commands registered with `api.commands().register(...)` are bridged into PlayerKernel's shared command registry (`dev.xd1137.playerkernel.viaproxy.command`). The shared runtime owns the Declare Commands packet codec, merges proxy commands with the backend Brigadier tree, and handles command execution and completion requests. NekoGate's permission service is installed as the shared API permission resolver, so players without the required permission do not receive extension command roots in their command tree or tab suggestions.
 
-The NekoGate extension API currently exposes literal subcommand metadata through the `register(..., List<String> subcommands, ...)` overload. The bridge publishes those literals and accepts the remaining input as an argument string for the existing extension executor. Rich typed arguments and custom dynamic suggestions are available to consumers using embedded CommandsAPI directly; they are not yet exposed by the NekoGate extension API.
+The NekoGate extension API currently exposes literal subcommand metadata through the `register(..., List<String> subcommands, ...)` overload. The bridge publishes those literals and accepts the remaining input as an argument string for the existing extension executor. Rich typed arguments and custom dynamic suggestions are available to consumers using PlayerKernel's command API directly; they are not yet exposed by the NekoGate extension API.
 
-NekoGate's built-in `/ng` syntax is also declared through the embedded command tree. Execution of authentication subcommands remains in NekoGate's connection-aware authentication handler. The `start` and `exit` branches deliberately have no shared executor and pass through to Login-Hall, which continues to own lobby/game transfers. Backend command trees are preserved; unsupported parser layouts are forwarded unchanged by the shared API.
+NekoGate's built-in `/ng` syntax is also declared through the shared command tree. Execution of authentication subcommands remains in NekoGate's connection-aware authentication handler. The `start` and `exit` branches deliberately have no shared executor and pass through to Login-Hall, which continues to own lobby/game transfers. Backend command trees are preserved; unsupported parser layouts are forwarded unchanged by the shared API.
 
 ### Registering a console command
 

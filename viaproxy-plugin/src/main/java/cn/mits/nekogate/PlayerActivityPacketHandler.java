@@ -176,8 +176,8 @@ final class PlayerActivityPacketHandler extends PacketHandler {
                 logKeepAliveDiagnostic("handleP2S", type, unknown.packetId,
                         unknown.data == null ? 0 : unknown.data.length);
             }
-            // Declare Commands is now owned by NekoGate's embedded CommandsAPI. Keep this
-            // handler focused on activity observation and NekoGate auth commands.
+            // Declare Commands is now owned by PlayerKernel's command API. Keep
+            // this handler focused on activity observation and NekoGate auth commands.
             PlayerActivityProtocolProfile protocolProfile =
                     PlayerActivityProtocolProfile.forProtocol(serverProtocol).orElse(null);
             if (protocolProfile != null) {

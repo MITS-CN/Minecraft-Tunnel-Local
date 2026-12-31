@@ -309,8 +309,15 @@ fn split_child_source(message: &str) -> (&str, &str) {
         ("[Login] ", "Login"),
         ("[NameTag] ", "NameTag"),
         ("[MusicPlay] ", "MusicPlay"),
+        // Match the more specific integrated command prefixes before the generic
+        // PlayerKernel prefix. `[PlayerKernel][Commands]` also covers the
+        // `[PlayerKernel][Commands][DEBUG]` form, keeping the `[DEBUG]` marker in
+        // the message body.
+        ("[PlayerKernel][Commands]", "PlayerKernel"),
         ("[PlayerKernel] ", "PlayerKernel"),
+        // Keep classifying output from the earlier embedded and standalone runtimes.
         ("[NekoGate][CommandsAPI] ", "CommandAPI"),
+        ("[ViaProxy-CommandAPI] ", "CommandAPI"),
     ];
     for (prefix, source) in SOURCES {
         if let Some(rest) = message.strip_prefix(prefix) {
@@ -323,7 +330,9 @@ fn split_child_source(message: &str) -> (&str, &str) {
 
 #[cfg(test)]
 mod console_log_tests {
-    use super::{parse_viaproxy_line, normalize_thread_name, strip_ansi_sequences};
+    use super::{
+        normalize_thread_name, parse_viaproxy_line, split_child_source, strip_ansi_sequences,
+    };
     use crate::util::{LVL_INFO, LVL_WARNING};
 
     #[test]
@@ -369,5 +378,33 @@ mod console_log_tests {
     #[test]
     fn shortens_long_netty_thread_names_for_aligned_columns() {
         assert_eq!(normalize_thread_name("Netty NIO Client IO #0"), "Netty-Client-IO#0");
+    }
+
+    #[test]
+    fn classifies_integrated_playerkernel_command_logs() {
+        assert_eq!(
+            split_child_source("[PlayerKernel][Commands] Could not inject command tree: boom"),
+            ("PlayerKernel", "Could not inject command tree: boom"),
+        );
+        assert_eq!(
+            split_child_source("[PlayerKernel][Commands][DEBUG] packet trace"),
+            ("PlayerKernel", "[DEBUG] packet trace"),
+        );
+        assert_eq!(
+            split_child_source("[PlayerKernel] enabled"),
+            ("PlayerKernel", "enabled"),
+        );
+    }
+
+    #[test]
+    fn keeps_legacy_commandapi_logs_classified() {
+        assert_eq!(
+            split_child_source("[ViaProxy-CommandAPI] legacy output"),
+            ("CommandAPI", "legacy output"),
+        );
+        assert_eq!(
+            split_child_source("[NekoGate][CommandsAPI] embedded output"),
+            ("CommandAPI", "embedded output"),
+        );
     }
 }

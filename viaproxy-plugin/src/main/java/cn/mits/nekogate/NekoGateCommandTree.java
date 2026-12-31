@@ -1,14 +1,15 @@
 package cn.mits.nekogate;
 
-import cn.xd1137.viaproxy.commandapi.ArgumentKind;
-import cn.xd1137.viaproxy.commandapi.CommandSpec;
+import dev.xd1137.playerkernel.viaproxy.command.ArgumentKind;
+import dev.xd1137.playerkernel.viaproxy.command.CommandSpec;
 
 /**
  * Declares NekoGate's /ng syntax in the shared command tree.
  *
  * Execution intentionally remains with the existing NekoGate and optional
  * Login-Hall packet handlers. Nodes without executors are passed through by
- * CommandAPI so those handlers can retain their connection-specific behavior.
+ * PlayerKernel's command API so those handlers can retain their
+ * connection-specific behavior.
  */
 final class NekoGateCommandTree {
     private NekoGateCommandTree() { }
@@ -28,8 +29,9 @@ final class NekoGateCommandTree {
                 .literal("changepassword", change -> change
                         .argument("old_password", ArgumentKind.STRING, oldPassword -> oldPassword
                                 .argument("new_password", ArgumentKind.STRING, null)))
-                // Login-Hall owns these transfers. CommandAPI advertises the
-                // literals but deliberately leaves their execution unhandled.
+                // Login-Hall owns these transfers. PlayerKernel's command API
+                // advertises the literals but deliberately leaves their
+                // execution unhandled.
                 .literal("start", null)
                 .literal("exit", null)
                 .build();

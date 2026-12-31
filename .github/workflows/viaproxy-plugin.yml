@@ -11,23 +11,43 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      # Requires XD1137/PlayerKernel at ref main to contain the integrated
+      # command runtime and a buildable :viaproxy-adapter.
+      - name: Check out PlayerKernel
+        uses: actions/checkout@v4
+        with:
+          repository: XD1137/PlayerKernel
+          ref: main
+          path: PlayerKernel
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: "17"
+          java-version: "21"
       - uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: '8.14'
+          gradle-version: '9.1.0'
       - uses: dtolnay/rust-toolchain@stable
       - name: Test Rust proxy
         run: cargo test --all-targets
+      - name: Download ViaProxy runtime JAR for PlayerKernel
+        run: gradle -p viaproxy-plugin downloadViaProxyApi
+      - name: Build PlayerKernel ViaProxy adapter
+        working-directory: PlayerKernel
+        run: gradle -PviaProxyJar="${{ github.workspace }}/viaproxy-plugin/build/deps/ViaProxy-3.5.1.jar" :viaproxy-adapter:build --no-daemon
       - name: Build and install NekoGate plugin
-        run: gradle -p viaproxy-plugin clean installPlugin
-      - name: Verify plugin was copied
-        run: test -f plugins/nekogate-viaproxy-plugin.jar
+        run: gradle -p viaproxy-plugin clean installPlugin -PplayerKernelJar="${{ github.workspace }}/PlayerKernel/viaproxy-adapter/build/libs/PlayerKernel-ViaProxy-0.1.0-SNAPSHOT.jar"
+      - name: Install PlayerKernel plugin
+        run: |
+          mkdir -p plugins
+          cp PlayerKernel/viaproxy-adapter/build/libs/PlayerKernel-ViaProxy-0.1.0-SNAPSHOT.jar plugins/
+      - name: Verify plugins were copied
+        run: |
+          test -f plugins/nekogate-viaproxy-plugin.jar
+          test -f plugins/PlayerKernel-ViaProxy-0.1.0-SNAPSHOT.jar
       - name: Upload plugin JARs
         uses: actions/upload-artifact@v4
         with:
-          name: nekogate-viaproxy-plugin
+          name: nekogate-viaproxy-plugins
           path: |
             plugins/nekogate-viaproxy-plugin.jar
+            plugins/PlayerKernel-ViaProxy-0.1.0-SNAPSHOT.jar
