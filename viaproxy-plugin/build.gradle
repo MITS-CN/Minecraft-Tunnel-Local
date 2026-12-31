@@ -19,9 +19,14 @@ repositories {
     maven { name = 'ViaVersion'; url = 'https://repo.viaversion.com/everything' }
 }
 
+def playerKernelJar = providers.gradleProperty('playerKernelJar')
+        .getOrElse('../../PlayerKernel/viaproxy-adapter/build/libs/PlayerKernel-ViaProxy-0.1.0-SNAPSHOT.jar')
+
+def playerKernelFile = file(playerKernelJar)
+
 sourceSets {
     // Compile the public extension API independently so it can be published
-    // without requiring the optional CommandAPI plugin JAR.
+    // without requiring the separate PlayerKernel ViaProxy adapter JAR.
     api {
         java {
             srcDir 'src/main/java'
@@ -31,10 +36,11 @@ sourceSets {
 }
 
 dependencies {
-    // CommandsAPI is embedded in this plugin; no second ViaProxy plugin JAR is required.
     apiCompileOnly files(viaProxyApiJar)
     // ViaProxy supplies the runtime API; it must not be bundled into the plugin.
     compileOnly files(viaProxyApiJar)
+    // Provided at runtime by the PlayerKernel ViaProxy plugin; do not shade it into NekoGate.
+    compileOnly files(playerKernelJar)
     // Bundle SQLite JDBC and Bouncy Castle for the standalone NekoGate plugin.
     implementation('org.xerial:sqlite-jdbc:3.50.3.0')
     implementation('org.bouncycastle:bcprov-jdk18on:1.81')
@@ -180,6 +186,14 @@ tasks.register('downloadViaProxyApi') {
 
 tasks.test {
     useJUnitPlatform()
+}
+
+tasks.named('compileJava') {
+    doFirst {
+        if (!playerKernelFile.isFile()) {
+            throw new GradleException("Missing PlayerKernel ViaProxy JAR: ${playerKernelFile.absolutePath}. Clone XD1137/PlayerKernel, run 'gradle -p ../PlayerKernel -PviaProxyJar=<ViaProxy.jar> :viaproxy-adapter:build', then install the adapter JAR in ./plugins.")
+        }
+    }
 }
 
 tasks.withType(JavaCompile).configureEach {

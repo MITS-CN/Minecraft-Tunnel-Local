@@ -20,9 +20,8 @@ import net.raphimc.viaproxy.plugins.events.ConnectEvent;
 import net.lenni0451.lambdaevents.EventHandler;
 import net.raphimc.viaproxy.proxy.session.ProxyConnection;
 import cn.mits.nekogate.api.NekoGateAPI;
-import cn.xd1137.viaproxy.commandapi.CommandAPI;
-import cn.xd1137.viaproxy.commandapi.CommandRegistry;
-import cn.xd1137.viaproxy.commandapi.runtime.CommandApiRuntime;
+import dev.xd1137.playerkernel.viaproxy.command.CommandAPI;
+import dev.xd1137.playerkernel.viaproxy.command.CommandRegistry;
 
 
 import java.io.*;
@@ -56,11 +55,9 @@ public final class ViaProxyChatPlugin extends ViaProxyPlugin {
     private volatile NekoGatePermissionManager permissionManager;
     private volatile NekoGateConsoleCommandManager consoleCommands;
     private volatile CommandRegistry.Registration ngCommandRegistration;
-    private final CommandApiRuntime commandApiRuntime = new CommandApiRuntime();
 
     @Override
     public void onEnable() {
-        this.commandApiRuntime.enable();
         Path dataDirectory = Path.of("plugins", "NekoGate");
         this.diagnosticLogger = new NekoGateDiagnosticLogger(dataDirectory);
         this.activityLogger = new PlayerActivityLogger(dataDirectory);
@@ -124,7 +121,6 @@ public final class ViaProxyChatPlugin extends ViaProxyPlugin {
         CommandRegistry.Registration ngRegistration = this.ngCommandRegistration;
         this.ngCommandRegistration = null;
         if (ngRegistration != null) ngRegistration.close();
-        this.commandApiRuntime.close();
         NekoGateAuthService auth = this.authService;
         if (auth != null) auth.close();
         NekoGateEventBus events = this.extensionEvents;

@@ -1,10 +1,10 @@
 package cn.mits.nekogate;
 
 import cn.mits.nekogate.api.NekoGateAPI;
-import cn.xd1137.viaproxy.commandapi.ArgumentKind;
-import cn.xd1137.viaproxy.commandapi.CommandAPI;
-import cn.xd1137.viaproxy.commandapi.CommandRegistry;
-import cn.xd1137.viaproxy.commandapi.CommandSpec;
+import dev.xd1137.playerkernel.viaproxy.command.ArgumentKind;
+import dev.xd1137.playerkernel.viaproxy.command.CommandAPI;
+import dev.xd1137.playerkernel.viaproxy.command.CommandRegistry;
+import dev.xd1137.playerkernel.viaproxy.command.CommandSpec;
 import net.raphimc.viaproxy.proxy.session.ProxyConnection;
 
 import java.util.ArrayList;
@@ -112,7 +112,7 @@ final class NekoGateCommandManager implements NekoGateAPI.CommandRegistry {
     }
 
     private void executeShared(Registration registration,
-                               cn.xd1137.viaproxy.commandapi.CommandContext context) {
+                               dev.xd1137.playerkernel.viaproxy.command.CommandContext context) {
         if (!(context.sender() instanceof ProxyConnection connection)
                 || connection.getGameProfile() == null
                 || connection.getGameProfile().name() == null) {
