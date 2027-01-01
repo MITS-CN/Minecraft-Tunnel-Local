@@ -67,7 +67,6 @@ final class ViaProxyHandoffDriver implements HandoffDriver<Packet>, HandoffTarge
     private volatile Phase phase = Phase.IDLE;
     private volatile BackendEndpoint endpoint;
     private volatile ViaProxyBackendSession session;
-    private volatile Channel targetChannel;
     private volatile Consumer<ProtocolState> progress = ignored -> { };
     private volatile ProtocolState lastProtocol = ProtocolState.HANDSHAKING;
     private volatile HandoffGate gate;
@@ -101,7 +100,6 @@ final class ViaProxyHandoffDriver implements HandoffDriver<Packet>, HandoffTarge
             final ViaProxyBackendSession created =
                     this.manager.createOfflineSession(this.primary, target, this.playerName);
             this.session = created;
-            this.targetChannel = created.transport().secondaryChannel();
             this.phase = Phase.PREPARING;
             created.subscribe(envelope -> { }, error -> { });
             this.manager.observe(created.id(), this::onProtocol, this::onSessionClosed);
@@ -174,7 +172,8 @@ final class ViaProxyHandoffDriver implements HandoffDriver<Packet>, HandoffTarge
             return;
         }
         final ViaProxyBackendSession target = this.session;
-        if (target == null || !target.isConnected() || this.targetChannel == null || !this.targetChannel.isActive()) {
+        final Channel targetChannel = this.targetChannel();
+        if (target == null || !target.isConnected() || targetChannel == null || !targetChannel.isActive()) {
             return;
         }
         synchronized (this.lock) {
@@ -240,9 +239,10 @@ final class ViaProxyHandoffDriver implements HandoffDriver<Packet>, HandoffTarge
                         "target initial world state exceeds the handoff buffer limit"));
                 return;
             }
-            if (this.heldPlayPackets.backpressureRequested() && !this.autoReadPaused && this.targetChannel != null) {
+            final Channel targetChannel = this.targetChannel();
+            if (this.heldPlayPackets.backpressureRequested() && !this.autoReadPaused && targetChannel != null) {
                 this.autoReadPaused = true;
-                this.targetChannel.config().setAutoRead(false);
+                targetChannel.config().setAutoRead(false);
             }
         } else if (current == Phase.FORWARDING) {
             this.clientChannel.writeAndFlush(packet);
@@ -358,8 +358,8 @@ final class ViaProxyHandoffDriver implements HandoffDriver<Packet>, HandoffTarge
 
     /** Runs on the client event loop so client writes observe the rebind atomically. */
     private void cutOnClientEventLoop() {
+        final Channel target = this.targetChannel();
         try {
-            final Channel target = this.targetChannel;
             if (!this.clientChannel.isActive() || !this.clientChannel.isOpen()) {
                 throw new HandoffException(HandoffException.Reason.CLIENT_CLOSED, "client closed before attachment");
             }
@@ -386,7 +386,7 @@ final class ViaProxyHandoffDriver implements HandoffDriver<Packet>, HandoffTarge
             return;
         }
         try {
-            this.targetChannel.eventLoop().execute(this::activateOnTargetEventLoop);
+            target.eventLoop().execute(this::activateOnTargetEventLoop);
         } catch (final Throwable error) {
             this.undoCut(error);
         }
@@ -394,7 +394,7 @@ final class ViaProxyHandoffDriver implements HandoffDriver<Packet>, HandoffTarge
 
     /** Runs on the target event loop; ordered with every held/delivered backend packet. */
     private void activateOnTargetEventLoop() {
-        final Channel target = this.targetChannel;
+        final Channel target = this.targetChannel();
         if (this.phase != Phase.SWITCHED || target == null || !target.isActive() || this.session == null
                 || this.session.lifecycleState() != SessionLifecycleState.CONNECTED) {
             this.undoCut(new HandoffException(HandoffException.Reason.TARGET_DISCONNECTED,
@@ -559,6 +559,15 @@ final class ViaProxyHandoffDriver implements HandoffDriver<Packet>, HandoffTarge
             this.prepared.cancel(false);
         }
         return this.session == null ? CompletableFuture.completedFuture(null) : this.closeTarget();
+    }
+
+    /**
+     * The Netty channel is created asynchronously after the public session. Always
+     * resolve it from the transport instead of caching the null seen at creation time.
+     */
+    private Channel targetChannel() {
+        final ViaProxyBackendSession current = this.session;
+        return current == null ? null : current.transport().secondaryChannel();
     }
 
     private static Throwable unwrap(final Throwable error) {
