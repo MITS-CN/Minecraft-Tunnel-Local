@@ -99,4 +99,62 @@ class HandoffOptionsTest {
         assertThrows(IllegalArgumentException.class, () -> new HandoffOptions(
                 false, Path.of("source.dat"), null));
     }
+
+    @Test
+    void progressMigrationIsASeparateExplicitOptInOnTopOfOfflineSnapshotMode() {
+        final HandoffOptions dataOnly = HandoffOptions.fromProperties(Map.of(
+                HandoffOptions.PLAYER_STATE_MODE_PROPERTY, HandoffOptions.OFFLINE_FILE_SNAPSHOT_MODE,
+                HandoffOptions.SOURCE_PLAYER_DATA_PROPERTY, "source.dat",
+                HandoffOptions.TARGET_PLAYER_DATA_DIR_PROPERTY, "target")::get);
+        assertFalse(dataOnly.includePlayerProgress());
+        assertEquals("OFFLINE_FILE_SNAPSHOT", HandoffOptions.policyName(dataOnly));
+
+        final HandoffOptions withProgress = HandoffOptions.fromProperties(Map.of(
+                HandoffOptions.PLAYER_STATE_MODE_PROPERTY, HandoffOptions.OFFLINE_FILE_SNAPSHOT_MODE,
+                HandoffOptions.SOURCE_PLAYER_DATA_PROPERTY, "source.dat",
+                HandoffOptions.TARGET_PLAYER_DATA_DIR_PROPERTY, "target",
+                HandoffOptions.INCLUDE_PLAYER_PROGRESS_PROPERTY, " TrUe ")::get);
+        assertFalse(withProgress.allowUnsafePlayerStateDiscard());
+        assertTrue(withProgress.usesOfflineFileSnapshot());
+        assertTrue(withProgress.includePlayerProgress());
+        assertTrue(withProgress.permitsHandoff());
+        assertEquals("OFFLINE_FILE_SNAPSHOT_WITH_PROGRESS", HandoffOptions.policyName(withProgress));
+        assertDoesNotThrow(() -> ViaProxyHandoffDriver.requireSupportedPlayerStatePolicy(withProgress));
+
+        assertTrue(HandoffOptions.offlineFileSnapshotWithProgress(
+                Path.of("source.dat"), Path.of("target")).includePlayerProgress());
+        assertFalse(HandoffOptions.offlineFileSnapshot(
+                Path.of("source.dat"), Path.of("target")).includePlayerProgress());
+        assertThrows(IllegalArgumentException.class,
+                () -> new HandoffOptions(false, null, null, true));
+    }
+
+    @Test
+    void progressOptInNeverRescuesAmbiguousOrPartialConfiguration() {
+        for (final String value : new String[]{"1", "yes", "on", "enabled", "tru"}) {
+            final HandoffOptions options = HandoffOptions.fromProperties(Map.of(
+                    HandoffOptions.PLAYER_STATE_MODE_PROPERTY, HandoffOptions.OFFLINE_FILE_SNAPSHOT_MODE,
+                    HandoffOptions.SOURCE_PLAYER_DATA_PROPERTY, "source.dat",
+                    HandoffOptions.TARGET_PLAYER_DATA_DIR_PROPERTY, "target",
+                    HandoffOptions.INCLUDE_PLAYER_PROGRESS_PROPERTY, value)::get);
+            assertFalse(options.permitsHandoff(), value);
+            assertEquals("REFUSE_UNVERIFIED_MIGRATION", HandoffOptions.policyName(options), value);
+        }
+        final HandoffOptions partial = HandoffOptions.fromProperties(Map.of(
+                HandoffOptions.PLAYER_STATE_MODE_PROPERTY, HandoffOptions.OFFLINE_FILE_SNAPSHOT_MODE,
+                HandoffOptions.SOURCE_PLAYER_DATA_PROPERTY, "source.dat",
+                HandoffOptions.INCLUDE_PLAYER_PROGRESS_PROPERTY, "true")::get);
+        assertFalse(partial.permitsHandoff());
+        assertFalse(partial.includePlayerProgress());
+        final HandoffOptions discard = HandoffOptions.fromProperties(Map.of(
+                HandoffOptions.UNSAFE_PLAYER_STATE_DISCARD_PROPERTY, "true",
+                HandoffOptions.PLAYER_STATE_MODE_PROPERTY, HandoffOptions.OFFLINE_FILE_SNAPSHOT_MODE,
+                HandoffOptions.SOURCE_PLAYER_DATA_PROPERTY, "source.dat",
+                HandoffOptions.TARGET_PLAYER_DATA_DIR_PROPERTY, "target",
+                HandoffOptions.INCLUDE_PLAYER_PROGRESS_PROPERTY, "true")::get);
+        assertTrue(discard.allowUnsafePlayerStateDiscard());
+        assertFalse(discard.usesOfflineFileSnapshot());
+        assertFalse(discard.includePlayerProgress());
+        assertEquals("UNSAFE_DISCARD_OPT_IN", HandoffOptions.policyName(discard));
+    }
 }

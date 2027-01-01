@@ -54,6 +54,7 @@ final class OfflinePlayerDataMigration {
     private final int dataVersion;
     private final int byteCount;
     private final String sha256;
+    private final OfflinePlayerProgressMigration progressMigration;
     private final AtomicBoolean finalized = new AtomicBoolean();
 
     private OfflinePlayerDataMigration(
@@ -64,7 +65,8 @@ final class OfflinePlayerDataMigration {
             final String playerName,
             final int dataVersion,
             final int byteCount,
-            final String sha256
+            final String sha256,
+            final OfflinePlayerProgressMigration progressMigration
     ) {
         this.target = target;
         this.previous = previous;
@@ -74,6 +76,7 @@ final class OfflinePlayerDataMigration {
         this.dataVersion = dataVersion;
         this.byteCount = byteCount;
         this.sha256 = sha256;
+        this.progressMigration = progressMigration;
     }
 
     /**
@@ -86,6 +89,21 @@ final class OfflinePlayerDataMigration {
             final Path targetDirectory,
             final UUID expectedOfflineId,
             final String playerName
+    ) throws IOException, SnapshotRejectedException {
+        return apply(source, targetDirectory, expectedOfflineId, playerName, false);
+    }
+
+    /**
+     * Stages the player file and, only when requested, the companion vanilla
+     * {@code stats/<uuid>.json} and {@code advancements/<uuid>.json} files from
+     * the same source world as one rollback unit.
+     */
+    static OfflinePlayerDataMigration apply(
+            final Path source,
+            final Path targetDirectory,
+            final UUID expectedOfflineId,
+            final String playerName,
+            final boolean includePlayerProgress
     ) throws IOException, SnapshotRejectedException {
         Objects.requireNonNull(source, "source");
         Objects.requireNonNull(targetDirectory, "targetDirectory");
@@ -112,6 +130,9 @@ final class OfflinePlayerDataMigration {
         final boolean existed = Files.exists(target, LinkOption.NOFOLLOW_LINKS);
         final byte[] previous = existed ? readBounded(target, MAX_NBT_BYTES, "existing destination playerdata") : null;
         final String digest = sha256(snapshot);
+        final OfflinePlayerProgressMigration progressMigration = includePlayerProgress
+                ? OfflinePlayerProgressMigration.apply(source, normalizedDirectory, expectedOfflineId, playerName)
+                : null;
 
         Path temporary = null;
         try {
@@ -128,12 +149,15 @@ final class OfflinePlayerDataMigration {
             temporary = null;
         } catch (final IOException | RuntimeException error) {
             deleteTemporary(temporary, error);
+            if (progressMigration != null) {
+                progressMigration.restore("staging-failed");
+            }
             throw error;
         }
 
         final OfflinePlayerDataMigration migration = new OfflinePlayerDataMigration(
                 target, previous, existed, expectedOfflineId, playerName, validated.dataVersion(),
-                snapshot.length, digest);
+                snapshot.length, digest, progressMigration);
         PlayerKernelLog.plugin("PLAYER_STATE_SNAPSHOT_STAGED",
                 "player=" + playerName + " file=" + target.getFileName()
                         + " bytes=" + snapshot.length + " dataVersion=" + validated.dataVersion()
@@ -144,6 +168,9 @@ final class OfflinePlayerDataMigration {
     /** Marks the migrated file as owned by the successfully attached target. */
     void commit(final String reason) {
         if (this.finalized.compareAndSet(false, true)) {
+            if (this.progressMigration != null) {
+                this.progressMigration.commit(reason);
+            }
             PlayerKernelLog.plugin("PLAYER_STATE_SNAPSHOT_COMMITTED",
                     "player=" + this.playerName + " file=" + this.target.getFileName()
                             + " reason=" + reason + " sha256=" + this.sha256);
@@ -159,6 +186,9 @@ final class OfflinePlayerDataMigration {
             return;
         }
         try {
+            if (this.progressMigration != null) {
+                this.progressMigration.restore(reason);
+            }
             if (this.targetExisted) {
                 replaceAtomically(this.previous, this.target);
             } else {
@@ -192,6 +222,10 @@ final class OfflinePlayerDataMigration {
 
     boolean isFinalized() {
         return this.finalized.get();
+    }
+
+    boolean includesPlayerProgress() {
+        return this.progressMigration != null;
     }
 
     private static void replaceAtomically(final byte[] bytes, final Path target) throws IOException {

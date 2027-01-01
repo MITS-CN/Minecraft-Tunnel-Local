@@ -297,15 +297,55 @@ has completed LOGIN, CONFIGURATION and PLAY and is attached. A pre-attachment
 failure restores those previous bytes. A successful attachment commits the staged
 snapshot; later destination disconnects do not roll it back.
 
-This policy transfers one already-persisted **player-data file**. It is not an
+##### Optional vanilla statistics and advancements
+
+The base file-snapshot policy still copies only `<uuid>.dat`. To include vanilla
+progression stored outside that NBT file, explicitly add:
+
+```text
+-Dplayerkernel.handoff.includePlayerProgress=true
+```
+
+This flag is `false` by default and requires both playerdata paths above; any other
+value or an incomplete configuration falls back to refusal. With it enabled, the
+driver also requires the standard vanilla files
+`source/world/stats/<uuid>.json` and `source/world/advancements/<uuid>.json`, using
+the same source world and offline UUID. Both must exist as bounded valid UTF-8 JSON
+with the verified vanilla `DataVersion` 3465 (1.20.1) or 3700 (1.20.4) structure:
+statistics contain non-negative integer counters, and advancements contain
+`criteria` timestamp strings plus a boolean `done` and the root `DataVersion`.
+Unknown versions, malformed or duplicate keys, missing files and oversized inputs
+are refused before destination files are touched.
+
+The `.dat`, statistics and advancements files are staged as one rollback unit.
+Existing destination bytes are retained in memory for each file; a pre-attachment
+failure or cancellation restores every file (or deletes files that did not exist),
+while a successful attachment commits all three. Staging and rollback use
+per-file atomic replacement where the filesystem supports it, and each artifact
+logs its own staged/committed/restored event and SHA-256 where applicable.
+Other players' files are untouched.
+
+An isolated local 1.20.4 run moved a real client from A to B with inventory, armor,
+XP, effects, statistics and advancements. B's command state matched the source
+snapshot, and after play its saved statistics showed new walked distance and its
+saved advancements retained every old criterion plus a newly visited biome. A
+second run forced an unavailable destination after all three files were staged:
+the client stayed on A and all sentinel files were restored byte-for-byte. This is
+an offline loopback compatibility result, not a multi-version or production
+guarantee.
+
+The base policy transfers one already-persisted **player-data file**; the optional
+flag above adds only the two named vanilla JSON progress files. Neither is an
 atomic save or a general world migration. The destination world must already have
 appropriate blocks/chunks at the migrated position, and must not have the player's
 data cached or concurrently rewrite it during staging. World terrain, entities,
-advancements and statistics not present in that source file, online-mode accounts,
+other progression (for example quests or mod data), online-mode accounts,
 remote backends, open-container state, signed-chat history and in-flight
 transactions are not synchronized by this mechanism. Keep the source quiescent or
 paused around its flush; an operator must not use this as a zero-downtime backup or
-duplication mechanism. The policy is covered by adapter unit tests and was exercised
+duplication mechanism. Statistics and advancements are read only as snapshots; the
+destination is expected to rewrite them during subsequent play. The policy is
+covered by adapter unit tests and was exercised
 in an isolated loopback 1.20.4 run: a real client moved from A to B with its
 inventory, armor, XP and effects intact and then walked on B; a separate forced
 connection failure logged pre-attachment rollback and restored the sentinel

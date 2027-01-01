@@ -161,7 +161,7 @@ final class ViaProxyHandoffDriver implements HandoffDriver<Packet>, HandoffTarge
         try {
             this.playerDataMigration = OfflinePlayerDataMigration.apply(
                     this.options.sourcePlayerData(), this.options.targetPlayerDataDirectory(),
-                    offlineId, this.playerName);
+                    offlineId, this.playerName, this.options.includePlayerProgress());
         } catch (final IOException | RuntimeException error) {
             throw new HandoffException(HandoffException.Reason.PLAYER_STATE_MIGRATION_FAILED,
                     "could not stage validated offline playerdata snapshot: " + error.getMessage(), error);

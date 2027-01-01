@@ -17,7 +17,8 @@ import java.util.function.Function;
 public record HandoffOptions(
         boolean allowUnsafePlayerStateDiscard,
         Path sourcePlayerData,
-        Path targetPlayerDataDirectory
+        Path targetPlayerDataDirectory,
+        boolean includePlayerProgress
 ) {
     public static final String UNSAFE_PLAYER_STATE_DISCARD_PROPERTY =
             "playerkernel.handoff.unsafeStateDiscard";
@@ -28,13 +29,24 @@ public record HandoffOptions(
             "playerkernel.handoff.sourcePlayerData";
     public static final String TARGET_PLAYER_DATA_DIR_PROPERTY =
             "playerkernel.handoff.targetPlayerDataDir";
+    public static final String INCLUDE_PLAYER_PROGRESS_PROPERTY =
+            "playerkernel.handoff.includePlayerProgress";
 
-    private static final HandoffOptions SAFE = new HandoffOptions(false, null, null);
-    private static final HandoffOptions UNSAFE_DISCARD = new HandoffOptions(true, null, null);
+    private static final HandoffOptions SAFE = new HandoffOptions(false, null, null, false);
+    private static final HandoffOptions UNSAFE_DISCARD = new HandoffOptions(true, null, null, false);
 
     /** Backwards-compatible constructor for policy-only callers. */
     public HandoffOptions(final boolean allowUnsafePlayerStateDiscard) {
-        this(allowUnsafePlayerStateDiscard, null, null);
+        this(allowUnsafePlayerStateDiscard, null, null, false);
+    }
+
+    /** Backwards-compatible constructor for playerdata-only callers. */
+    public HandoffOptions(
+            final boolean allowUnsafePlayerStateDiscard,
+            final Path sourcePlayerData,
+            final Path targetPlayerDataDirectory
+    ) {
+        this(allowUnsafePlayerStateDiscard, sourcePlayerData, targetPlayerDataDirectory, false);
     }
 
     public HandoffOptions {
@@ -43,6 +55,9 @@ public record HandoffOptions(
         }
         if ((sourcePlayerData == null) != (targetPlayerDataDirectory == null)) {
             throw new IllegalArgumentException("both source and target playerdata paths are required");
+        }
+        if (includePlayerProgress && sourcePlayerData == null) {
+            throw new IllegalArgumentException("player progress migration requires offline file snapshot paths");
         }
     }
 
@@ -67,10 +82,27 @@ public record HandoffOptions(
      * rollback until the target is attached.
      */
     public static HandoffOptions offlineFileSnapshot(final Path sourcePlayerData, final Path targetPlayerDataDirectory) {
+        return offlineFileSnapshot(sourcePlayerData, targetPlayerDataDirectory, false);
+    }
+
+    /** Explicitly also stages vanilla statistics and advancements JSON from the same source world. */
+    public static HandoffOptions offlineFileSnapshotWithProgress(
+            final Path sourcePlayerData,
+            final Path targetPlayerDataDirectory
+    ) {
+        return offlineFileSnapshot(sourcePlayerData, targetPlayerDataDirectory, true);
+    }
+
+    private static HandoffOptions offlineFileSnapshot(
+            final Path sourcePlayerData,
+            final Path targetPlayerDataDirectory,
+            final boolean includePlayerProgress
+    ) {
         return new HandoffOptions(false,
                 Objects.requireNonNull(sourcePlayerData, "sourcePlayerData").toAbsolutePath().normalize(),
                 Objects.requireNonNull(targetPlayerDataDirectory, "targetPlayerDataDirectory")
-                        .toAbsolutePath().normalize());
+                        .toAbsolutePath().normalize(),
+                includePlayerProgress);
     }
 
     public boolean usesOfflineFileSnapshot() {
@@ -104,8 +136,12 @@ public record HandoffOptions(
         if (source.isEmpty() || target.isEmpty()) {
             return SAFE;
         }
+        final String progress = trimmed(properties.apply(INCLUDE_PLAYER_PROGRESS_PROPERTY));
+        if (!progress.isEmpty() && !"true".equalsIgnoreCase(progress) && !"false".equalsIgnoreCase(progress)) {
+            return SAFE;
+        }
         try {
-            return offlineFileSnapshot(Path.of(source), Path.of(target));
+            return offlineFileSnapshot(Path.of(source), Path.of(target), "true".equalsIgnoreCase(progress));
         } catch (final IllegalArgumentException error) {
             return SAFE;
         }
@@ -115,7 +151,11 @@ public record HandoffOptions(
         if (options.allowUnsafePlayerStateDiscard()) {
             return "UNSAFE_DISCARD_OPT_IN";
         }
-        return options.usesOfflineFileSnapshot() ? "OFFLINE_FILE_SNAPSHOT" : "REFUSE_UNVERIFIED_MIGRATION";
+        if (!options.usesOfflineFileSnapshot()) {
+            return "REFUSE_UNVERIFIED_MIGRATION";
+        }
+        return options.includePlayerProgress()
+                ? "OFFLINE_FILE_SNAPSHOT_WITH_PROGRESS" : "OFFLINE_FILE_SNAPSHOT";
     }
 
     private static boolean literalTrue(final String value) {
