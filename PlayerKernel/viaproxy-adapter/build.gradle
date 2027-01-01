@@ -1,0 +1,43 @@
+plugins {
+    id "java"
+}
+
+group = "dev.xd1137"
+version = rootProject.version
+
+// Repositories declared by the root project are not inherited by subprojects.
+repositories {
+    mavenCentral()
+}
+
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(21)
+    }
+}
+
+dependencies {
+    implementation project(":")
+    compileOnly files(providers.gradleProperty("viaProxyJar").get())
+
+    testImplementation platform("org.junit:junit-bom:5.11.4")
+    testImplementation "org.junit.jupiter:junit-jupiter"
+    testImplementation files(providers.gradleProperty("viaProxyJar").get())
+    testRuntimeOnly "org.junit.platform:junit-platform-launcher"
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = "UTF-8"
+    options.release = 21
+}
+
+tasks.withType(Test).configureEach {
+    useJUnitPlatform()
+}
+
+tasks.jar {
+    archiveBaseName = "PlayerKernel-ViaProxy"
+    // ViaProxy loads each plugin jar in its own class loader. Bundle the
+    // transport-neutral PlayerKernel core classes with this adapter.
+    from(project(":").sourceSets.main.output)
+}

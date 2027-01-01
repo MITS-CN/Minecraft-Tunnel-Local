@@ -1,0 +1,7 @@
+rootProject.name = "PlayerKernel"
+
+// The ViaProxy adapter is optional because it must compile against the exact
+// ViaProxy runtime jar used by the proxy installation.
+if (providers.gradleProperty("viaProxyJar").isPresent()) {
+    include(":viaproxy-adapter")
+}
