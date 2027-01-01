@@ -347,6 +347,17 @@ packets. A real 1.20.1 client loopback run confirmed continued presence on the
 1.20.4 destination after the client-side registry was advanced too. The regression
 test `ViaProxyBackendTransportLegacyStateTest` locks the two-registry transition.
 
+The clean repeat run on commit `f89bfb9` is important when reading older evidence.
+A previous run reused a destination still containing files from a failed attempt
+and observed a source stack of 10 dirt becoming 20 on the destination. Repeating
+with all three destination files absent (`replacedExisting=false`) preserved the
+stack at 10, as shown both by the real 1.20.1 client's inventory and destination
+RCON; it stayed at 10 after walking on B. The destination logged the client's chat
+and rewrote its own playerdata and statistics. That establishes the clean result
+only: a dirty target can still contaminate or duplicate migrated state, and the
+failed-save cleanup race above is not solved by the snapshot format. The repeatable
+procedure and artifacts are listed in `scripts/real-loopback/README.md`.
+
 The base policy transfers one already-persisted **player-data file**; the optional
 flag above adds only the two named vanilla JSON progress files. Neither is an
 atomic save or a general world migration. The destination world must already have
