@@ -2,6 +2,7 @@ package dev.xd1137.playerkernel.viaproxy;
 
 import dev.xd1137.playerkernel.handoff.HandoffCoordinator;
 import dev.xd1137.playerkernel.handoff.HandoffException;
+import dev.xd1137.playerkernel.handoff.HandoffState;
 import dev.xd1137.playerkernel.handoff.HandoffTarget;
 import dev.xd1137.playerkernel.session.BackendEndpoint;
 import dev.xd1137.playerkernel.session.BackendSessionRegistry;
@@ -104,6 +105,27 @@ public final class PlayerKernelViaProxyPlugin extends ViaProxyPlugin {
         return result;
     }
 
+    /**
+     * Cancels the in-flight preparation for this client before attachment. This is a
+     * no-op after a successful handoff; it never tears down a promoted target. If no
+     * attempt exists for the client the returned stage fails with NO_ACTIVE_ATTEMPT.
+     */
+    public static CompletionStage<Void> cancelHandoff(final ProxyConnection primary) {
+        final Channel client;
+        try {
+            client = primary == null ? null : primary.getC2P();
+        } catch (final RuntimeException error) {
+            return CompletableFuture.failedFuture(error);
+        }
+        final HandoffCoordinator<Packet> coordinator = client == null ? null : HANDOFFS.get(client);
+        if (coordinator == null) {
+            return CompletableFuture.failedFuture(new HandoffException(
+                    HandoffException.Reason.NO_ACTIVE_ATTEMPT,
+                    "no handoff attempt is active for this client"));
+        }
+        return coordinator.cancel();
+    }
+
     @Override
     public void onEnable() {
         commandRuntime.start();
@@ -166,6 +188,7 @@ public final class PlayerKernelViaProxyPlugin extends ViaProxyPlugin {
      * <pre>
      *   pk status
      *   pk handoff &lt;player&gt; &lt;target-host&gt;:&lt;target-port&gt;
+     *   pk cancel &lt;player&gt;
      * </pre>
      */
     private void onConsoleCommand(final ConsoleCommandEvent event) {
@@ -199,7 +222,39 @@ public final class PlayerKernelViaProxyPlugin extends ViaProxyPlugin {
                                         + (error == null ? "" : " error=" + error)));
                 return;
             }
-            PlayerKernelLog.plugin("COMMAND_ERROR", "usage=\"pk status | pk handoff <player> <host:port>\"");
+            if (args.length == 2 && "cancel".equalsIgnoreCase(args[0])) {
+                final ProxyConnection primary = findPrimary(args[1]);
+                if (primary == null) {
+                    PlayerKernelLog.plugin("COMMAND_ERROR", "player-not-found=" + args[1]);
+                    return;
+                }
+                final HandoffCoordinator<Packet> coordinator = HANDOFFS.get(primary.getC2P());
+                if (coordinator == null) {
+                    PlayerKernelLog.plugin("COMMAND_ERROR", "no-active-handoff=" + args[1]);
+                    return;
+                }
+                final HandoffState state = coordinator.state();
+                if (state != HandoffState.IDLE && state != HandoffState.PREPARING
+                        && state != HandoffState.CONNECTING && state != HandoffState.AUTHENTICATING
+                        && state != HandoffState.CONFIGURING && state != HandoffState.READY) {
+                    // Cancellation never interrupts an in-flight cut or tears down a promoted target.
+                    PlayerKernelLog.plugin("HANDOFF_CANCEL_IGNORED",
+                            "player=" + args[1] + " state=" + state);
+                    return;
+                }
+                coordinator.cancel().whenComplete((ignored, error) -> {
+                    if (error != null) {
+                        PlayerKernelLog.plugin("HANDOFF_CANCEL_FAILED",
+                                "player=" + args[1] + " state=" + state + " error=" + error);
+                    } else {
+                        PlayerKernelLog.plugin("HANDOFF_CANCELLED",
+                                "player=" + args[1] + " previousState=" + state);
+                    }
+                    HANDOFFS.remove(primary.getC2P(), coordinator);
+                });
+                return;
+            }
+            PlayerKernelLog.plugin("COMMAND_ERROR", "usage=\"pk status | pk handoff <player> <host:port> | pk cancel <player>\"");
         } catch (final RuntimeException error) {
             PlayerKernelLog.plugin("COMMAND_ERROR", "error=" + error);
         }

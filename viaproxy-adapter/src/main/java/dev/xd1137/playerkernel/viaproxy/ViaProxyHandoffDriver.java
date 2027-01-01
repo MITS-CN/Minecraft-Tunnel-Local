@@ -28,6 +28,7 @@ import java.util.concurrent.CompletionException;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
 /**
@@ -67,6 +68,7 @@ final class ViaProxyHandoffDriver implements HandoffDriver<Packet>, HandoffTarge
     private volatile Phase phase = Phase.IDLE;
     private volatile BackendEndpoint endpoint;
     private volatile ViaProxyBackendSession session;
+    private final AtomicReference<HandoffException> primaryLoss = new AtomicReference<>();
     private volatile Consumer<ProtocolState> progress = ignored -> { };
     private volatile ProtocolState lastProtocol = ProtocolState.HANDSHAKING;
     private volatile HandoffGate gate;
@@ -188,10 +190,9 @@ final class ViaProxyHandoffDriver implements HandoffDriver<Packet>, HandoffTarge
     private void onSessionClosed(final Throwable cause) {
         final Throwable effective = unwrap(cause);
         switch (this.phase) {
-            case PREPARING, READY -> this.failPrepare(effective == null
-                    ? new HandoffException(HandoffException.Reason.TARGET_DISCONNECTED,
-                            "target session closed before attachment")
-                    : this.classify(effective));
+            case PREPARING, READY -> this.failPrepare(this.classify(effective == null
+                    ? new IllegalStateException("secondary backend closed before attachment")
+                    : effective));
             case FORWARDING -> {
                 // The promoted session is owned by the manager. Once the old
                 // backend has been retired there is no safe fallback; closing
@@ -212,6 +213,20 @@ final class ViaProxyHandoffDriver implements HandoffDriver<Packet>, HandoffTarge
         if (this.phase == Phase.PREPARING) {
             this.failPrepare(this.classify(cause));
         }
+    }
+
+    @Override
+    public void onPrimaryClientLost() {
+        this.primaryLoss.compareAndSet(null, new HandoffException(
+                HandoffException.Reason.CLIENT_CLOSED,
+                "primary client disconnected before handoff attachment"));
+    }
+
+    @Override
+    public void onPrimaryBackendLost() {
+        this.primaryLoss.compareAndSet(null, new HandoffException(
+                HandoffException.Reason.PRIMARY_INACTIVE,
+                "primary backend disconnected before handoff attachment"));
     }
 
     @Override
@@ -261,13 +276,27 @@ final class ViaProxyHandoffDriver implements HandoffDriver<Packet>, HandoffTarge
     }
 
     private HandoffException classify(final Throwable error) {
+        final HandoffException lost = this.primaryLoss.get();
+        if (lost != null) {
+            return lost;
+        }
+        return classifyTargetFailure(this.lastProtocol, unwrap(error));
+    }
+
+    /**
+     * Classifies a failure only after the adapter has established that the primary
+     * client and original backend are still responsible for the closure. Otherwise
+     * the secondary being torn down by either side would be misreported as a target
+     * LOGIN/CONFIGURATION failure.
+     */
+    static HandoffException classifyTargetFailure(final ProtocolState protocol, final Throwable error) {
         final Throwable cause = unwrap(error);
         final String message = cause == null ? "" : String.valueOf(cause.getMessage());
         if (message.contains("online authentication") || message.contains("encryption")) {
             return new HandoffException(HandoffException.Reason.UNSUPPORTED_IDENTITY,
                     "target requires online authentication; secondary sessions are offline-mode only", cause);
         }
-        return switch (this.lastProtocol) {
+        return switch (protocol) {
             case LOGIN -> new HandoffException(HandoffException.Reason.TARGET_LOGIN_FAILED,
                     "target LOGIN failed", cause);
             case CONFIGURATION -> new HandoffException(HandoffException.Reason.TARGET_CONFIGURATION_FAILED,

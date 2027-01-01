@@ -16,7 +16,8 @@ public final class HandoffException extends RuntimeException {
         TARGET_DISCONNECTED,
         SWITCH_FAILED,
         ROLLBACK_FAILED,
-        CLIENT_CLOSED
+        CLIENT_CLOSED,
+        NO_ACTIVE_ATTEMPT
     }
 
     private final Reason reason;

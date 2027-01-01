@@ -172,6 +172,12 @@ public final class ViaProxyBackendTransport implements BackendTransport<Packet> 
         default void onClosed() { }
 
         default void onFailure(final Throwable cause) { }
+
+        /** The primary client channel has gone away and is about to close this secondary. */
+        default void onPrimaryClientLost() { }
+
+        /** The original primary backend has gone away and is about to close this secondary. */
+        default void onPrimaryBackendLost() { }
     }
 
     /** Advances the translated client-side registry after a legacy LOGIN success (protocols before 764). */
@@ -277,13 +283,17 @@ public final class ViaProxyBackendTransport implements BackendTransport<Packet> 
                     this.primary.getServerVersion()
             );
 
-            clientChannel.closeFuture().addListener(ignored -> closeSecondary(created));
+            clientChannel.closeFuture().addListener(ignored -> {
+                ViaProxyBackendTransport.this.handoffObserver.onPrimaryClientLost();
+                closeSecondary(created);
+            });
             primaryBackendAtConnect.closeFuture().addListener(ignored -> {
                 // Ordinary mirrored/secondary sessions belong to the original primary
                 // backend and must close with it. During handoff, however, the primary
                 // ProxyConnection is rebound to the target before this old channel closes.
                 // In that case the secondary is now the live backend and must survive.
                 if (this.primary.getChannel() == primaryBackendAtConnect) {
+                    ViaProxyBackendTransport.this.handoffObserver.onPrimaryBackendLost();
                     closeSecondary(created);
                 }
             });
