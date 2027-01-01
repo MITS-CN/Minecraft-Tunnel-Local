@@ -347,9 +347,11 @@ public final class ViaProxyBackendTransport implements BackendTransport<Packet> 
                     (Supplier<Packet>) S2CPlayMoveEntityRotPacket::new);
             register.invoke(registry, MCPackets.S2C_ROTATE_HEAD,
                     (Supplier<Packet>) S2CPlayRotateHeadPacket::new);
+            register.invoke(registry, MCPackets.S2C_FORGET_LEVEL_CHUNK,
+                    (Supplier<Packet>) S2CPlayForgetLevelChunkPacket::new);
             PlayerKernelLog.plugin(
                     "DECODER_REGISTERED",
-                    "protocol=777 packets=S2C_LOGIN,S2C_MOVE_ENTITY_ROT,S2C_ROTATE_HEAD scope=secondary-only"
+                    "protocol=777 packets=S2C_LOGIN,S2C_MOVE_ENTITY_ROT,S2C_ROTATE_HEAD,S2C_FORGET_LEVEL_CHUNK scope=secondary-only"
             );
         } catch (final Throwable error) {
             throw new IllegalStateException("failed to install protocol 777 secondary packet decoders", error);

@@ -34,11 +34,12 @@ Completed:
 2. ViaProxy adapter using the verified secondary-connection construction path.
 3. Packet event dispatch for decoded packets and raw/unknown packets.
 4. Explicit session lifecycle, session creation, subscriptions, and outbound packet APIs.
+5. Shared ViaProxy command runtime with Brigadier tree merging, dispatch, permission checks, and contextual completion, integrated into the PlayerKernel plugin and artifact.
 
 In progress:
-5. Compile and validate LOGIN/CONFIGURATION on the formal adapter against the pinned ViaProxy runtime and a real backend.
-6. Validate opt-in PLAY packet routing, sustained traffic, and isolation against real clients/backends.
-7. Document supported protocol/runtime combinations and compatibility boundaries.
+6. Compile and validate LOGIN/CONFIGURATION on the formal adapter against the pinned ViaProxy runtime and a real backend.
+7. Validate opt-in PLAY packet routing, sustained traffic, and isolation against real clients/backends.
+8. Document supported protocol/runtime combinations and compatibility boundaries.
 
 ## Session core
 
@@ -161,6 +162,59 @@ as an integration smoke test. Applications can create additional named sessions
 through the manager. The manager closes all sessions when the ViaProxy plugin is
 disabled.
 
+## Integrated command runtime
+
+The ViaProxy adapter now hosts the shared command API that previously lived in
+the standalone ViaProxy-CommandAPI runtime plugin. There is one artifact to
+install: `PlayerKernel-ViaProxy-<version>.jar` contains the PlayerKernel core,
+the ViaProxy adapter, and the command API under
+`dev.xd1137.playerkernel.viaproxy.command`. Do not install the legacy
+ViaProxy-CommandAPI jar alongside it.
+
+`PlayerKernelViaProxyPlugin` owns the command service lifecycle. On enable it
+initializes the API and registers the command tree and dispatch packet hooks;
+on disable it removes those hooks, shuts down the API, and clears transient
+command sessions. Dependent plugins must not call `CommandAPI.initialize()` or
+`CommandAPI.shutdown()` themselves. They declare PlayerKernel as a ViaProxy
+dependency in `viaproxy.yml`:
+
+```yaml
+depends:
+  - "PlayerKernel"
+```
+
+ViaProxy wires the dependent plugin's class loader to PlayerKernel so
+`CommandAPI.get()` resolves the same initialized instance. The equivalent
+typed entry point is `PlayerKernelViaProxyPlugin.commands()`. Dependent plugins
+compile against `PlayerKernel-ViaProxy-<version>.jar` with a compile-only
+dependency and must not bundle it.
+
+```java
+import dev.xd1137.playerkernel.viaproxy.command.ArgumentKind;
+import dev.xd1137.playerkernel.viaproxy.command.CommandRegistry;
+import dev.xd1137.playerkernel.viaproxy.command.CommandSpec;
+import dev.xd1137.playerkernel.viaproxy.PlayerKernelViaProxyPlugin;
+
+// In the dependent plugin's onEnable(), after PlayerKernel is enabled:
+CommandRegistry.Registration registration = PlayerKernelViaProxyPlugin.commands()
+        .commands()
+        .register("MyPlugin", CommandSpec.command("hello")
+                .literal("echo", echo -> echo.argument("text", ArgumentKind.GREEDY_STRING, text ->
+                        text.executes(context -> System.out.println(context.requireArgument("text")))))
+                .build());
+
+// In the dependent plugin's onDisable():
+registration.close();
+```
+
+Root commands are checked against the resolver installed with
+`CommandAPI.setPermissionProvider(...)`; unpermitted roots are neither injected
+nor dispatched. `CommandAPI.dispatcher()` remains available for transport-free
+dispatch and completion tests, and `CommandAPI.sessions()` stores transient
+player sessions. Both registrations and runtime dispatch are covered by the
+adapter's JUnit suite. Command diagnostics use the `[PlayerKernel][Commands]`
+prefix; set `-Dplayerkernel.commands.debug=true` to enable packet-level tracing.
+
 ## ViaProxy adapter
 
 The optional `:viaproxy-adapter` module binds the core transport SPI to ViaProxy's
@@ -185,12 +239,14 @@ Play KeepAlive. The session remains alive in PLAY until the backend or primary c
 connection closes.
 
 The secondary NetMinecraft registry also receives isolated protocol 777
-(`26.3`) decoders for `S2C_LOGIN`, `S2C_MOVE_ENTITY_ROT`, and `S2C_ROTATE_HEAD`.
-NetMinecraft maps these packet IDs but its default registry does not install their
-decoders. The additions are installed only on the secondary channel. The two PLAY
-rotation decoders preserve their raw Angle bytes and expose degree helpers; all other
-unregistered PLAY packets continue through the event API as `UnknownPacket` envelopes
-with their mapped type (when known), packet ID, and raw payload intact.
+(`26.3`) decoders for `S2C_LOGIN`, `S2C_MOVE_ENTITY_ROT`, `S2C_ROTATE_HEAD`, and
+`S2C_FORGET_LEVEL_CHUNK`. NetMinecraft maps these packet IDs but its default registry
+does not install their decoders. The additions are installed only on the secondary
+channel. The two PLAY rotation decoders preserve their raw Angle bytes and expose
+degree helpers. The chunk-unload decoder reads the wire fields in order (`chunkZ`,
+then `chunkX`) and exposes both coordinates. Other unregistered PLAY packets continue
+through the event API as `UnknownPacket` envelopes with their mapped type (when known),
+packet ID, and raw payload intact.
 
 The independent STATUS round-trip and LOGIN/CONFIGURATION/PLAY adapter
 have been exercised against the local ViaProxy runtime. The adapter CI also compiles
