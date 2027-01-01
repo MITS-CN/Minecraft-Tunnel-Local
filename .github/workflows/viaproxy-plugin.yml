@@ -2,23 +2,15 @@ name: NekoGate ViaProxy plugin
 on:
   push:
     branches: [main]
-    paths: ["viaproxy-plugin/**", ".github/workflows/viaproxy-plugin.yml"]
+    paths: ["viaproxy-plugin/**", "PlayerKernel/**", ".github/workflows/viaproxy-plugin.yml"]
   pull_request:
-    paths: ["viaproxy-plugin/**", ".github/workflows/viaproxy-plugin.yml"]
+    paths: ["viaproxy-plugin/**", "PlayerKernel/**", ".github/workflows/viaproxy-plugin.yml"]
   workflow_dispatch:
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      # Requires XD1137/PlayerKernel at ref main to contain the integrated
-      # command runtime and a buildable :viaproxy-adapter.
-      - name: Check out PlayerKernel
-        uses: actions/checkout@v4
-        with:
-          repository: XD1137/PlayerKernel
-          ref: main
-          path: PlayerKernel
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -31,6 +23,7 @@ jobs:
         run: cargo test --all-targets
       - name: Download ViaProxy runtime JAR for PlayerKernel
         run: gradle -p viaproxy-plugin downloadViaProxyApi
+      # PlayerKernel is vendored under PlayerKernel/ in this checkout.
       - name: Build PlayerKernel ViaProxy adapter
         working-directory: PlayerKernel
         run: gradle -PviaProxyJar="${{ github.workspace }}/viaproxy-plugin/build/deps/ViaProxy-3.5.1.jar" :viaproxy-adapter:build --no-daemon

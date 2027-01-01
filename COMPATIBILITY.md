@@ -5,7 +5,7 @@ This file records the intended compatibility baseline for the first-party NekoGa
 | Repository / component | Host API / ViaProxy | Java | Notes |
 |---|---|---:|---|
 | Minecraft-Tunnel-Local / NekoGate ViaProxy plugin | ViaProxy 3.5.0+ | 17 | Publishes `cn.mits:nekogate-api:1.6.0`. |
-| PlayerKernel | ViaProxy 3.5.0+ | 21 | Required compile/runtime plugin dependency for NekoGate; its ViaProxy adapter is built with a Java 21 toolchain and provides the integrated shared command runtime. |
+| PlayerKernel | ViaProxy 3.5.0+ | 21 | Required compile/runtime plugin dependency for NekoGate, vendored under `PlayerKernel/`; its ViaProxy adapter is built with a Java 21 toolchain and provides the integrated shared command runtime. |
 | MusicPlay | ViaProxy 3.5.0+ | 17 | Uses the shared command runtime provided through PlayerKernel. |
 | Login | NekoGate Extension API 1.6+ | 17 | Resolves `cn.mits:nekogate-api:1.6.0`. |
 | Name-tag | NekoGate Extension API 1.6+ | 17 | Resolves `cn.mits:nekogate-api:1.6.0`; API is not bundled. |
@@ -35,4 +35,4 @@ The API artifacts are compile-time dependencies supplied by the host at runtime.
 
 ## Verification status
 
-The first-party CI jobs build the repositories and run the tests currently present. The NekoGate workflows check out `XD1137/PlayerKernel` at `main` and require the integrated command runtime changes on that branch; they cannot succeed until those changes are available there. CI build success does not replace live compatibility tests across every Minecraft client/server protocol pair, Windows named-pipe security tests, or Linux/macOS Unix-socket integration tests.
+The first-party CI jobs build the repositories and run the tests currently present. The NekoGate workflows build PlayerKernel from the vendored `PlayerKernel/` source tree in this repository and do not depend on an external PlayerKernel checkout. CI build success does not replace live compatibility tests across every Minecraft client/server protocol pair, Windows named-pipe security tests, or Linux/macOS Unix-socket integration tests.

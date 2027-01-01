@@ -7,33 +7,31 @@
 - JDK 25 or newer only if you also install the optional Login-Hall plugin
 - PowerShell on Windows, or Python 3.7+ on Linux/macOS for the ViaProxy updater
 - Internet access to GitHub Releases on first launch (or an existing runtime JAR)
-- The sibling `PlayerKernel` repository, with its ViaProxy adapter built against a ViaProxy runtime JAR before NekoGate
+- The bundled `PlayerKernel/` source tree, with its ViaProxy adapter built against a ViaProxy runtime JAR before NekoGate
 
 ## Prepare dependencies
 
-NekoGate requires the `PlayerKernel` ViaProxy plugin. PlayerKernel now contains the shared command runtime, so `ViaProxy-CommandAPI` is no longer installed as a separate plugin.
+NekoGate requires the `PlayerKernel` ViaProxy plugin. PlayerKernel contains the shared command runtime, and its source is vendored in `PlayerKernel/` through `git subtree` from [XD1137/PlayerKernel](https://github.com/XD1137/PlayerKernel) with upstream history preserved. `ViaProxy-CommandAPI` is no longer installed as a separate plugin.
 
-Build the PlayerKernel ViaProxy adapter against the runtime `ViaProxy.jar` before building NekoGate. From the NekoGate repository root, with `ViaProxy.jar` in the runtime directory (the compile baseline is the official 3.5.1 release):
+Build the bundled PlayerKernel ViaProxy adapter against the runtime `ViaProxy.jar` before building NekoGate. From the NekoGate repository root, with `ViaProxy.jar` in the runtime directory (the compile baseline is the official 3.5.1 release):
 
 ```sh
-git clone https://github.com/XD1137/PlayerKernel.git ../PlayerKernel
-gradle -p ../PlayerKernel -PviaProxyJar="$(pwd)/ViaProxy.jar" :viaproxy-adapter:build
+gradle -p PlayerKernel -PviaProxyJar="$(pwd)/ViaProxy.jar" :viaproxy-adapter:build
 mkdir -p plugins
-cp ../PlayerKernel/viaproxy-adapter/build/libs/PlayerKernel-ViaProxy-0.1.0-SNAPSHOT.jar plugins/
+cp PlayerKernel/viaproxy-adapter/build/libs/PlayerKernel-ViaProxy-0.1.0-SNAPSHOT.jar plugins/
 ```
 
 On Windows PowerShell:
 
 ```powershell
-git clone https://github.com/XD1137/PlayerKernel.git ..\PlayerKernel
-gradle -p ..\PlayerKernel -PviaProxyJar="$((Resolve-Path .\ViaProxy.jar).Path)" :viaproxy-adapter:build
+gradle -p PlayerKernel -PviaProxyJar="$((Resolve-Path .\ViaProxy.jar).Path)" :viaproxy-adapter:build
 New-Item -ItemType Directory -Force .\plugins | Out-Null
-Copy-Item ..\PlayerKernel\viaproxy-adapter\build\libs\PlayerKernel-ViaProxy-0.1.0-SNAPSHOT.jar .\plugins\
+Copy-Item .\PlayerKernel\viaproxy-adapter\build\libs\PlayerKernel-ViaProxy-0.1.0-SNAPSHOT.jar .\plugins\
 ```
 
 Pass `-PviaProxyJar` the absolute path (or a path that resolves correctly from the PlayerKernel project) of the `ViaProxy.jar` the adapter will run against. The PlayerKernel adapter is built with a Java 21 toolchain. If `ViaProxy.jar` is not present yet, a NekoProxy launch downloads it before attempting the NekoGate build; that attempt reports the missing PlayerKernel JAR until you build the adapter and restart.
 
-The PlayerKernel changes that integrate the command runtime must be present on the branch you check out, together with the resulting adapter JAR. The GitHub workflows in this repository check out `XD1137/PlayerKernel` at `main`, so they can build only after those changes are available on that branch. Build PlayerKernel before NekoGate: the plugin build checks for the compile-time JAR via Gradle property `playerKernelJar` (default: `../../PlayerKernel/viaproxy-adapter/build/libs/PlayerKernel-ViaProxy-0.1.0-SNAPSHOT.jar` relative to `viaproxy-plugin`) and reports a direct setup error if it is missing.
+The GitHub workflows build the adapter from the vendored `PlayerKernel/` source tree in this repository; they do not check out an external PlayerKernel repository. Build PlayerKernel before NekoGate: the plugin build checks for the compile-time JAR via Gradle property `playerKernelJar` (default: `../PlayerKernel/viaproxy-adapter/build/libs/PlayerKernel-ViaProxy-0.1.0-SNAPSHOT.jar` relative to `viaproxy-plugin`; override with `-PplayerKernelJar=...`) and reports a direct setup error if it is missing.
 
 The NekoGate plugin compiles against the official ViaProxy **3.5.1** API. The runtime ViaProxy JAR is not stored in this repository.
 
@@ -63,7 +61,7 @@ cargo run --release -- --game-listen 0.0.0.0:25566
 
 Use this option together with the standalone [Login-Hall plugin](https://github.com/XD1137/Login-Hall). Install its JAR in the ViaProxy `plugins/` directory; that optional plugin requires Java 25+. Without the plugin and without `--game-listen`, the original single-entry proxy mode remains in effect.
 
-On startup, the NekoGate Gradle build script compiles the plugin and installs its JAR. It does not build the sibling PlayerKernel project automatically; the PlayerKernel adapter must be built and installed as described above.
+On startup, the NekoGate Gradle build script compiles the plugin and installs its JAR. It does not build the bundled PlayerKernel project automatically; the PlayerKernel adapter must be built and installed as described above.
 
 The plugin exposes a local IPC endpoint for the Rust control console: a Windows named pipe or a Unix domain socket. This IPC carries only NekoGate/ViaProxy management messages; Minecraft client and backend traffic remains TCP.
 

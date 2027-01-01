@@ -8,6 +8,7 @@
 - Clarify that Login-Hall same-port mode does not require the optional second game listener.
 
 ### Added
+- Bundle PlayerKernel under `PlayerKernel/` via `git subtree` (upstream `main` history preserved), and build its ViaProxy adapter from the embedded source tree in CI and local scripts without a sibling checkout.
 - Add optional Login-Hall entry routing. The second TCP listener is disabled by default and is enabled explicitly with `--game-listen`; installations without Login-Hall keep the original single-listener behavior.
 
 ### Added

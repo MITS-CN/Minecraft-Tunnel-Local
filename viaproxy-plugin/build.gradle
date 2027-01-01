@@ -20,7 +20,7 @@ repositories {
 }
 
 def playerKernelJar = providers.gradleProperty('playerKernelJar')
-        .getOrElse('../../PlayerKernel/viaproxy-adapter/build/libs/PlayerKernel-ViaProxy-0.1.0-SNAPSHOT.jar')
+        .getOrElse('../PlayerKernel/viaproxy-adapter/build/libs/PlayerKernel-ViaProxy-0.1.0-SNAPSHOT.jar')
 
 def playerKernelFile = file(playerKernelJar)
 
@@ -191,7 +191,7 @@ tasks.test {
 tasks.named('compileJava') {
     doFirst {
         if (!playerKernelFile.isFile()) {
-            throw new GradleException("Missing PlayerKernel ViaProxy JAR: ${playerKernelFile.absolutePath}. Clone XD1137/PlayerKernel, run 'gradle -p ../PlayerKernel -PviaProxyJar=<ViaProxy.jar> :viaproxy-adapter:build', then install the adapter JAR in ./plugins.")
+            throw new GradleException("Missing PlayerKernel ViaProxy JAR: ${playerKernelFile.absolutePath}. From the repository root, build the bundled adapter with 'gradle -p PlayerKernel -PviaProxyJar=<ViaProxy.jar> :viaproxy-adapter:build', then install the adapter JAR in ./plugins.")
         }
     }
 }
