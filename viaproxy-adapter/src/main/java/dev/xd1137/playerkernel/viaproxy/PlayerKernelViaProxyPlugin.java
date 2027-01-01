@@ -147,8 +147,7 @@ public final class PlayerKernelViaProxyPlugin extends ViaProxyPlugin {
                 "ENABLED",
                 "backend-session-api=ready commands=ready packet-trace=" + PlayerKernelLog.packetTraceEnabled()
                         + " config=plugins/NekoGate/config.properties state-policy="
-                        + (HandoffOptions.fromSystemProperties().allowUnsafePlayerStateDiscard()
-                                ? "UNSAFE_DISCARD_OPT_IN" : "REFUSE_UNVERIFIED_MIGRATION")
+                        + HandoffOptions.policyName(HandoffOptions.fromSystemProperties())
         );
         loginListener = event -> this.registerPrimary(event.getProxyConnection());
         consoleListener = this::onConsoleCommand;

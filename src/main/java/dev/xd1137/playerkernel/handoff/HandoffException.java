@@ -9,6 +9,7 @@ public final class HandoffException extends RuntimeException {
         UNSUPPORTED_IDENTITY,
         UNSUPPORTED_PROTOCOL,
         UNSUPPORTED_PLAYER_STATE,
+        PLAYER_STATE_MIGRATION_FAILED,
         CONCURRENT_ATTEMPT,
         TARGET_CONNECT_FAILED,
         TARGET_LOGIN_FAILED,

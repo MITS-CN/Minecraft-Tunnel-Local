@@ -20,6 +20,7 @@ import net.raphimc.viaproxy.proxy.proxy2server.Proxy2ServerHandler;
 import net.raphimc.viaproxy.proxy.session.ProxyConnection;
 
 import java.lang.reflect.Field;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.Objects;
 import java.util.UUID;
@@ -76,6 +77,7 @@ final class ViaProxyHandoffDriver implements HandoffDriver<Packet>, HandoffTarge
     private volatile ChannelFuture oldChannelFuture;
     private volatile CompletableFuture<Void> targetClosed;
     private volatile String playerName;
+    private volatile OfflinePlayerDataMigration playerDataMigration;
     private boolean autoReadPaused;
     private final HandoffPlayBuffer heldPlayPackets =
             new HandoffPlayBuffer(BUFFER_PAUSE_BYTES, BUFFER_HARD_LIMIT_BYTES);
@@ -107,6 +109,7 @@ final class ViaProxyHandoffDriver implements HandoffDriver<Packet>, HandoffTarge
         try {
             validatePrimary();
             requireSupportedPlayerStatePolicy(this.options);
+            stagePlayerDataMigration();
             final ViaProxyBackendSession created =
                     this.manager.createOfflineSession(this.primary, target, this.playerName);
             this.session = created;
@@ -130,20 +133,52 @@ final class ViaProxyHandoffDriver implements HandoffDriver<Packet>, HandoffTarge
     }
 
     /**
-     * The driver currently binds the destination's fresh LOGIN/PLAY state to the
-     * old client. It does not copy or re-authorize inventory, equipment, XP,
-     * game mode, effects, health/hunger or world state on the destination.
-     * Refuse before even opening a secondary connection unless a caller has
-     * explicitly opted in to dropping that state for a disposable session.
+     * Refuse before opening a secondary connection unless the caller explicitly
+     * selected either the narrow offline file-snapshot migration or disposable
+     * state-loss mode. Online accounts, live save synchronization and general
+     * world migration remain unsupported.
      */
     static void requireSupportedPlayerStatePolicy(final HandoffOptions options) {
-        if (!options.allowUnsafePlayerStateDiscard()) {
+        if (!options.permitsHandoff()) {
             throw new HandoffException(
                     HandoffException.Reason.UNSUPPORTED_PLAYER_STATE,
-                    "authoritative player-state migration is not implemented; refusing to replace the live player "
+                    "authoritative player-state migration is not configured; refusing to replace the live player "
                             + "with destination login defaults (inventory, equipment, experience, game mode, "
-                            + "effects and world state would be lost). For a disposable test session only, set -D"
+                            + "effects and world state would be lost). For a local offline snapshot, set -D"
+                            + HandoffOptions.PLAYER_STATE_MODE_PROPERTY + "="
+                            + HandoffOptions.OFFLINE_FILE_SNAPSHOT_MODE + " with flushed source and destination "
+                            + "playerdata paths; for a disposable test session only, set -D"
                             + HandoffOptions.UNSAFE_PLAYER_STATE_DISCARD_PROPERTY + "=true");
+        }
+    }
+
+    private void stagePlayerDataMigration() {
+        if (!this.options.usesOfflineFileSnapshot()) {
+            return;
+        }
+        final UUID offlineId = UUID.nameUUIDFromBytes(
+                ("OfflinePlayer:" + this.playerName).getBytes(StandardCharsets.UTF_8));
+        try {
+            this.playerDataMigration = OfflinePlayerDataMigration.apply(
+                    this.options.sourcePlayerData(), this.options.targetPlayerDataDirectory(),
+                    offlineId, this.playerName);
+        } catch (final IOException | RuntimeException error) {
+            throw new HandoffException(HandoffException.Reason.PLAYER_STATE_MIGRATION_FAILED,
+                    "could not stage validated offline playerdata snapshot: " + error.getMessage(), error);
+        }
+    }
+
+    private void commitPlayerDataMigration(final String reason) {
+        final OfflinePlayerDataMigration migration = this.playerDataMigration;
+        if (migration != null) {
+            migration.commit(reason);
+        }
+    }
+
+    private void restorePlayerDataMigration(final String reason) {
+        final OfflinePlayerDataMigration migration = this.playerDataMigration;
+        if (migration != null) {
+            migration.restore(reason);
         }
     }
 
@@ -353,9 +388,12 @@ final class ViaProxyHandoffDriver implements HandoffDriver<Packet>, HandoffTarge
                 ? CompletableFuture.completedFuture(null) : this.closeTarget();
         closed.whenComplete((ignored, closeError) -> {
             if (closeError != null) {
+                PlayerKernelLog.plugin("PLAYER_STATE_ROLLBACK_SKIPPED",
+                        "player=" + this.playerName + " reason=target-close-unconfirmed");
                 this.cleanup.completeExceptionally(closeError);
                 this.switched.completeExceptionally(error);
             } else {
+                restorePlayerDataMigration("preparation-failed");
                 this.cleanup.complete(null);
                 this.switched.completeExceptionally(error);
             }
@@ -466,11 +504,13 @@ final class ViaProxyHandoffDriver implements HandoffDriver<Packet>, HandoffTarge
                 this.clientChannel.writeAndFlush(packet);
             }
             this.phase = Phase.FORWARDING;
+            commitPlayerDataMigration("target-attached");
             this.switched.complete(null);
         } catch (final Throwable error) {
             // Some clientbound packets may already have been scheduled. Restoring
             // A would mix two worlds, so terminate instead of claiming rollback.
             this.phase = Phase.FORWARDING;
+            commitPlayerDataMigration("target-attached-during-forward-failure");
             this.switched.completeExceptionally(new HandoffException(
                     HandoffException.Reason.ROLLBACK_FAILED,
                     "target attachment failed after buffered packets were released", error));
@@ -589,8 +629,13 @@ final class ViaProxyHandoffDriver implements HandoffDriver<Packet>, HandoffTarge
             try {
                 this.session.closeAsync().whenComplete((ignored, error) -> {
                     if (error != null) {
+                        PlayerKernelLog.plugin("PLAYER_STATE_ROLLBACK_SKIPPED",
+                                "player=" + this.playerName + " reason=target-close-unconfirmed");
                         closing.completeExceptionally(error);
                     } else {
+                        if (this.phase != Phase.FORWARDING) {
+                            restorePlayerDataMigration("pre-attachment-rollback");
+                        }
                         closing.complete(null);
                     }
                 });

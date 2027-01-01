@@ -248,13 +248,13 @@ then `chunkX`) and exposes both coordinates. Other unregistered PLAY packets con
 through the event API as `UnknownPacket` envelopes with their mapped type (when known),
 packet ID, and raw payload intact.
 
-The independent STATUS round-trip and LOGIN/CONFIGURATION/PLAY adapter
-have been exercised against the local ViaProxy runtime. The adapter CI also compiles
-against the pinned ViaProxy 3.5.1 runtime. Real-world PLAY packet routing still needs
-an end-to-end run with a primary client and a second backend. Offline-mode is the
-supported initial path; servers requiring online encryption authentication are
-detected and the secondary session is closed without attempting to impersonate the
-primary player's credentials.
+The independent STATUS round-trip and LOGIN/CONFIGURATION/PLAY adapter have been
+exercised against the local ViaProxy runtime with isolated 1.20.1 and 1.20.4
+clients, a primary backend and a second backend. The adapter CI also compiles against
+the pinned ViaProxy 3.5.1 runtime. That loopback evidence is not production
+qualification. Offline-mode is the supported initial path; servers requiring online
+encryption authentication are detected and the secondary session is closed without
+attempting to impersonate the primary player's credentials.
 
 ### Experimental live-handoff driver
 
@@ -265,21 +265,59 @@ integration does not trigger it automatically. The core `HandoffCoordinator` own
 the lifecycle contract and is covered by deterministic unit tests with fake drivers.
 The ViaProxy driver and its bounded staging buffer compile against ViaProxy 3.5.1
 and the buffer policy has unit tests. Real 1.20.1 and 1.20.4 experiments established
-that rebinding the backend channel can work, but they also showed that this only
-selects the destination's packaged connection and protocol state. It does **not**
-transfer the player between worlds.
+that rebinding the backend channel can work, but rebinding alone only selects the
+destination's packaged connection and protocol state.
 
-**The handoff request is fail-closed by default.** Because authoritative player-state
-migration is not implemented, `requestHandoff(primary, target)` refuses with
-`UNSUPPORTED_PLAYER_STATE` before opening a secondary connection. It must not replace
-a live player with a destination login that silently loses items, experience, effects,
-game mode or world state. The previous state-destructive channel-switch experiment
-is reproducible only through
-`requestHandoff(primary, target, HandoffOptions.unsafePlayerStateDiscard())` or, for the
-console command, the explicit JVM opt-in
-`-Dplayerkernel.handoff.unsafeStateDiscard=true`. That switch is for **disposable test
-characters only**; it is not a migration and must not be enabled for real players.
-Do not treat this driver as production-ready transparent migration.
+**The handoff request is fail-closed by default.** `requestHandoff(primary, target)`
+refuses with `UNSUPPORTED_PLAYER_STATE` before opening a secondary connection unless
+the caller explicitly selects one of two alternatives. The default never silently
+loses items, experience, effects, game mode or world state.
+
+#### Opt-in offline playerdata snapshot (experimental)
+
+`HandoffOptions.offlineFileSnapshot(sourcePlayerData, targetPlayerDataDirectory)` is
+a deliberately narrow local-file policy for an offline-mode backend whose player
+data has already been flushed by the operator. The equivalent JVM options are:
+
+```text
+-Dplayerkernel.handoff.playerStateMode=offline-file-snapshot
+-Dplayerkernel.handoff.sourcePlayerData=E:\path\to\source\world\playerdata\<uuid>.dat
+-Dplayerkernel.handoff.targetPlayerDataDir=E:\path\to\target\world\playerdata
+```
+
+Both absolute paths and the exact mode are required; an incomplete or unknown mode
+falls back to refusal. The source is boundedly decoded and checked for a valid gzip
+NBT root, supported `DataVersion`, the exact offline UUID of the authenticated
+primary name, and finite position/rotation/motion values. The destination directory
+must exist and its UUID file must not be loaded by the destination player yet. The
+plugin stages the validated source bytes as the destination's `<uuid>.dat` only
+after a target handoff request, connects the secondary, and keeps the previous
+destination bytes (or the fact that no file existed) for rollback until the target
+has completed LOGIN, CONFIGURATION and PLAY and is attached. A pre-attachment
+failure restores those previous bytes. A successful attachment commits the staged
+snapshot; later destination disconnects do not roll it back.
+
+This policy transfers one already-persisted **player-data file**. It is not an
+atomic save or a general world migration. The destination world must already have
+appropriate blocks/chunks at the migrated position, and must not have the player's
+data cached or concurrently rewrite it during staging. World terrain, entities,
+advancements and statistics not present in that source file, online-mode accounts,
+remote backends, open-container state, signed-chat history and in-flight
+transactions are not synchronized by this mechanism. Keep the source quiescent or
+paused around its flush; an operator must not use this as a zero-downtime backup or
+duplication mechanism. The policy is covered by adapter unit tests and was exercised
+in an isolated loopback 1.20.4 run: a real client moved from A to B with its
+inventory, armor, XP and effects intact and then walked on B; a separate forced
+connection failure logged pre-attachment rollback and restored the sentinel
+destination bytes exactly while the client stayed on A. Those are offline local
+compatibility results, not a guarantee for production servers.
+
+The older state-destructive channel-switch experiment remains reproducible only
+through `requestHandoff(primary, target, HandoffOptions.unsafePlayerStateDiscard())`
+or the explicit JVM opt-in `-Dplayerkernel.handoff.unsafeStateDiscard=true`. That
+switch is for **disposable test characters only**; it is not a migration and must
+not be enabled for real players. It is mutually exclusive with file-snapshot mode.
+Do not treat either opt-in as production-ready transparent migration.
 
 The implemented path is:
 
@@ -310,16 +348,17 @@ Known boundaries and failure semantics:
   The secondary uses the primary's name and derived offline UUID, not a temporary
   `PKH...` identity. Online authentication, account migration, and credential reuse
   are not implemented.
-- **Player state is not migrated.** A real creative 1.20.4 destination with empty
-  inventory, zero experience and no effects replaced a survival source holding a
-  diamond sword, golden apples, 33 cobblestone, diamond armor, 17 levels / 43 XP
-  and absorption + speed. The destination server's authoritative state was empty
-  while the old client HUD briefly retained the source effects. That experiment and
-  its logs are recorded outside this repository as the Round 4 state audit. The
-  unsafe opt-in above intentionally preserves only the low-level channel-switch
-  behavior that produced those results. It does not clear the stale HUD, copy
-  source world state or synchronize open containers, signed chat or in-flight
-  transactions.
+- **The default and unsafe-discard paths do not migrate player state.** A real
+  creative 1.20.4 destination with empty inventory, zero experience and no effects
+  replaced a survival source holding a diamond sword, golden apples, 33 cobblestone,
+  diamond armor, 17 levels / 43 XP and absorption + speed. The destination server's
+  authoritative state was empty while the old client HUD briefly retained the source
+  effects. That experiment is recorded outside this repository as the Round 4 state
+  audit. The unsafe opt-in intentionally preserves only that low-level channel-switch
+  behavior. It does not clear the stale HUD, copy source world state or synchronize
+  open containers, signed chat or in-flight transactions. Only the explicit
+  offline-file-snapshot policy above stages authoritative player NBT, and its limits
+  are described in that section.
 - Failure before the cut restores forwarding to A where it is still active and
   closes B. A small gate/rebind failure window can drop some A-to-client packets.
   Failure after buffered B packets have been released to the client (or a B
