@@ -68,8 +68,22 @@ public final class PlayerKernelViaProxyPlugin extends ViaProxyPlugin {
             final ProxyConnection primary,
             final BackendEndpoint target
     ) {
+        return requestHandoff(primary, target, HandoffOptions.fromSystemProperties());
+    }
+
+    /**
+     * Options-aware overload for callers that want explicit control over the
+     * disposable-session state-loss opt-in. The two-argument overload is safe
+     * by default and refuses state-destructive handoff.
+     */
+    public static CompletionStage<Void> requestHandoff(
+            final ProxyConnection primary,
+            final BackendEndpoint target,
+            final HandoffOptions options
+    ) {
         final Channel client;
         try {
+            java.util.Objects.requireNonNull(options, "options");
             client = primary == null ? null : primary.getC2P();
         } catch (final RuntimeException error) {
             return CompletableFuture.failedFuture(error);
@@ -81,7 +95,7 @@ public final class PlayerKernelViaProxyPlugin extends ViaProxyPlugin {
         final HandoffCoordinator<Packet> coordinator;
         try {
             coordinator = new HandoffCoordinator<>(
-                    new ViaProxyHandoffDriver(SESSION_MANAGER, primary), HANDOFF_IDS.incrementAndGet());
+                    new ViaProxyHandoffDriver(SESSION_MANAGER, primary, options), HANDOFF_IDS.incrementAndGet());
         } catch (final RuntimeException error) {
             return CompletableFuture.failedFuture(new HandoffException(
                     HandoffException.Reason.PRIMARY_INACTIVE, "primary is not eligible for handoff", error));
@@ -132,7 +146,9 @@ public final class PlayerKernelViaProxyPlugin extends ViaProxyPlugin {
         PlayerKernelLog.plugin(
                 "ENABLED",
                 "backend-session-api=ready commands=ready packet-trace=" + PlayerKernelLog.packetTraceEnabled()
-                        + " config=plugins/NekoGate/config.properties"
+                        + " config=plugins/NekoGate/config.properties state-policy="
+                        + (HandoffOptions.fromSystemProperties().allowUnsafePlayerStateDiscard()
+                                ? "UNSAFE_DISCARD_OPT_IN" : "REFUSE_UNVERIFIED_MIGRATION")
         );
         loginListener = event -> this.registerPrimary(event.getProxyConnection());
         consoleListener = this::onConsoleCommand;

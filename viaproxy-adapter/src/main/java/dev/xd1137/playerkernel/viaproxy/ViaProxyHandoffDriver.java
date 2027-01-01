@@ -57,6 +57,7 @@ final class ViaProxyHandoffDriver implements HandoffDriver<Packet>, HandoffTarge
 
     private final ViaProxyBackendSessionManager manager;
     private final ProxyConnection primary;
+    private final HandoffOptions options;
     private final Channel clientChannel;
     private final Channel oldBackend;
     private final Object lock = new Object();
@@ -80,8 +81,14 @@ final class ViaProxyHandoffDriver implements HandoffDriver<Packet>, HandoffTarge
             new HandoffPlayBuffer(BUFFER_PAUSE_BYTES, BUFFER_HARD_LIMIT_BYTES);
 
     ViaProxyHandoffDriver(final ViaProxyBackendSessionManager manager, final ProxyConnection primary) {
+        this(manager, primary, HandoffOptions.safeDefaults());
+    }
+
+    ViaProxyHandoffDriver(final ViaProxyBackendSessionManager manager, final ProxyConnection primary,
+                          final HandoffOptions options) {
         this.manager = Objects.requireNonNull(manager, "manager");
         this.primary = Objects.requireNonNull(primary, "primary");
+        this.options = Objects.requireNonNull(options, "options");
         this.clientChannel = Objects.requireNonNull(primary.getC2P(), "primary client channel");
         this.oldBackend = Objects.requireNonNull(primary.getChannel(), "primary backend channel");
     }
@@ -99,6 +106,7 @@ final class ViaProxyHandoffDriver implements HandoffDriver<Packet>, HandoffTarge
         }
         try {
             validatePrimary();
+            requireSupportedPlayerStatePolicy(this.options);
             final ViaProxyBackendSession created =
                     this.manager.createOfflineSession(this.primary, target, this.playerName);
             this.session = created;
@@ -119,6 +127,24 @@ final class ViaProxyHandoffDriver implements HandoffDriver<Packet>, HandoffTarge
                     HandoffException.Reason.TARGET_CONNECT_FAILED, "could not create handoff target", error));
         }
         return this.prepared;
+    }
+
+    /**
+     * The driver currently binds the destination's fresh LOGIN/PLAY state to the
+     * old client. It does not copy or re-authorize inventory, equipment, XP,
+     * game mode, effects, health/hunger or world state on the destination.
+     * Refuse before even opening a secondary connection unless a caller has
+     * explicitly opted in to dropping that state for a disposable session.
+     */
+    static void requireSupportedPlayerStatePolicy(final HandoffOptions options) {
+        if (!options.allowUnsafePlayerStateDiscard()) {
+            throw new HandoffException(
+                    HandoffException.Reason.UNSUPPORTED_PLAYER_STATE,
+                    "authoritative player-state migration is not implemented; refusing to replace the live player "
+                            + "with destination login defaults (inventory, equipment, experience, game mode, "
+                            + "effects and world state would be lost). For a disposable test session only, set -D"
+                            + HandoffOptions.UNSAFE_PLAYER_STATE_DISCARD_PROPERTY + "=true");
+        }
     }
 
     private void validatePrimary() {

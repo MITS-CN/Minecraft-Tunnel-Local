@@ -264,8 +264,22 @@ single-use driver for moving a live Java `ProxyConnection` from its current back
 integration does not trigger it automatically. The core `HandoffCoordinator` owns
 the lifecycle contract and is covered by deterministic unit tests with fake drivers.
 The ViaProxy driver and its bounded staging buffer compile against ViaProxy 3.5.1
-and the buffer policy has unit tests, but a two-real-Minecraft-servers handoff has
-**not** been validated yet. Do not treat it as production-ready transparent migration.
+and the buffer policy has unit tests. Real 1.20.1 and 1.20.4 experiments established
+that rebinding the backend channel can work, but they also showed that this only
+selects the destination's packaged connection and protocol state. It does **not**
+transfer the player between worlds.
+
+**The handoff request is fail-closed by default.** Because authoritative player-state
+migration is not implemented, `requestHandoff(primary, target)` refuses with
+`UNSUPPORTED_PLAYER_STATE` before opening a secondary connection. It must not replace
+a live player with a destination login that silently loses items, experience, effects,
+game mode or world state. The previous state-destructive channel-switch experiment
+is reproducible only through
+`requestHandoff(primary, target, HandoffOptions.unsafePlayerStateDiscard())` or, for the
+console command, the explicit JVM opt-in
+`-Dplayerkernel.handoff.unsafeStateDiscard=true`. That switch is for **disposable test
+characters only**; it is not a migration and must not be enabled for real players.
+Do not treat this driver as production-ready transparent migration.
 
 The implemented path is:
 
@@ -295,8 +309,17 @@ Known boundaries and failure semantics:
   a different UUID at an offline destination, so it is refused instead of impersonated.
   The secondary uses the primary's name and derived offline UUID, not a temporary
   `PKH...` identity. Online authentication, account migration, and credential reuse
-  are not implemented. Client-specific state such as inventory, open containers,
-  signed chat, or in-flight transactions is not synchronized by this low-level driver.
+  are not implemented.
+- **Player state is not migrated.** A real creative 1.20.4 destination with empty
+  inventory, zero experience and no effects replaced a survival source holding a
+  diamond sword, golden apples, 33 cobblestone, diamond armor, 17 levels / 43 XP
+  and absorption + speed. The destination server's authoritative state was empty
+  while the old client HUD briefly retained the source effects. That experiment and
+  its logs are recorded outside this repository as the Round 4 state audit. The
+  unsafe opt-in above intentionally preserves only the low-level channel-switch
+  behavior that produced those results. It does not clear the stale HUD, copy
+  source world state or synchronize open containers, signed chat or in-flight
+  transactions.
 - Failure before the cut restores forwarding to A where it is still active and
   closes B. A small gate/rebind failure window can drop some A-to-client packets.
   Failure after buffered B packets have been released to the client (or a B
