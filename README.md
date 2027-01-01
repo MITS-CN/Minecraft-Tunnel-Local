@@ -323,7 +323,11 @@ failure or cancellation restores every file (or deletes files that did not exist
 while a successful attachment commits all three. Staging and rollback use
 per-file atomic replacement where the filesystem supports it, and each artifact
 logs its own staged/committed/restored event and SHA-256 where applicable.
-Other players' files are untouched.
+Other players' files are untouched. Rollback exchanges files while a destination
+server may still be finishing the failed login; if that server writes its own
+player save after the restore, newly created progress files can remain on disk.
+Such a failed attempt is not proof of a clean destination and the files must be
+removed before retrying against an already-running target.
 
 An isolated local 1.20.4 run moved a real client from A to B with inventory, armor,
 XP, effects, statistics and advancements. B's command state matched the source
@@ -333,6 +337,15 @@ second run forced an unavailable destination after all three files were staged:
 the client stayed on A and all sentinel files were restored byte-for-byte. This is
 an offline loopback compatibility result, not a multi-version or production
 guarantee.
+
+For protocol 763 (1.20.1 client/source), ViaProxy completes LOGIN without a
+configuration round trip. The adapter advances both its backend packet registry
+and the shared client-side encoder registry to PLAY before releasing held PLAY
+packets. Advancing only the backend registry leaves the client encoder on LOGIN,
+which produces a truncated/extra-byte bundle error on the first destination
+packets. A real 1.20.1 client loopback run confirmed continued presence on the
+1.20.4 destination after the client-side registry was advanced too. The regression
+test `ViaProxyBackendTransportLegacyStateTest` locks the two-registry transition.
 
 The base policy transfers one already-persisted **player-data file**; the optional
 flag above adds only the two named vanilla JSON progress files. Neither is an

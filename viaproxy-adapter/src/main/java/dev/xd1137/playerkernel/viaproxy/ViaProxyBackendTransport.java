@@ -196,6 +196,11 @@ public final class ViaProxyBackendTransport implements BackendTransport<Packet> 
             throw new IllegalStateException("legacy LOGIN transition is not valid for protocol "
                     + registry.getProtocolVersion() + " in state " + registry.getConnectionState());
         }
+        // Legacy LOGIN has no acknowledgement/configuration round trip.  Mirror
+        // ViaProxy's LoginPacketHandler for the primary connection: both the
+        // client-side encoder registry and the backend registry must enter PLAY
+        // before any held PLAY packet is written to the real client.
+        connection.setC2pConnectionState(ConnectionState.PLAY);
         connection.setP2sConnectionState(ConnectionState.PLAY);
     }
 
