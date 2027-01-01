@@ -53,6 +53,7 @@ public final class ViaProxyBackendTransport implements BackendTransport<Packet> 
     private final C2SLoginHelloPacket loginHello;
     private final String playerName;
     private final AtomicReference<ProxyConnection> secondary = new AtomicReference<>();
+    private volatile InboundObserver handoffObserver = InboundObserver.NOOP;
 
     public ViaProxyBackendTransport(final ProxyConnection primary, final UUID sessionId) {
         this(primary, sessionId, null, null, ForkJoinPool.commonPool());
@@ -154,6 +155,25 @@ public final class ViaProxyBackendTransport implements BackendTransport<Packet> 
         return connection == null ? null : connection.getChannel();
     }
 
+    /**
+     * Installs the single handoff observer for this secondary channel. The observer
+     * runs on the secondary event loop after the normal session runtime has seen the
+     * packet. Only the adapter's handoff driver uses this hook.
+     */
+    void setHandoffObserver(final InboundObserver observer) {
+        this.handoffObserver = Objects.requireNonNull(observer, "observer");
+    }
+
+    interface InboundObserver {
+        InboundObserver NOOP = new InboundObserver() { };
+
+        default void onPacket(final PacketEnvelope<Packet> envelope) { }
+
+        default void onClosed() { }
+
+        default void onFailure(final Throwable cause) { }
+    }
+
     /** Advances the translated client-side registry after a legacy LOGIN success (protocols before 764). */
     public void advanceLegacyLoginToPlay() {
         final ProxyConnection connection = this.secondary.get();
@@ -213,11 +233,13 @@ public final class ViaProxyBackendTransport implements BackendTransport<Packet> 
                             );
                             PlayerKernelLog.inboundPacket(envelope, ViaProxyBackendTransport.this.playerName);
                             receiver.receive(envelope);
+                            ViaProxyBackendTransport.this.handoffObserver.onPacket(envelope);
                         }
 
                         @Override
                         public void channelInactive(final ChannelHandlerContext context) throws Exception {
                             receiver.onClosed();
+                            ViaProxyBackendTransport.this.handoffObserver.onClosed();
                             super.channelInactive(context);
                         }
 
@@ -227,6 +249,7 @@ public final class ViaProxyBackendTransport implements BackendTransport<Packet> 
                                 final Throwable cause
                         ) {
                             receiver.onFailure(cause);
+                            ViaProxyBackendTransport.this.handoffObserver.onFailure(cause);
                             context.close();
                         }
                     }),

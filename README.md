@@ -200,6 +200,57 @@ supported initial path; servers requiring online encryption authentication are
 detected and the secondary session is closed without attempting to impersonate the
 primary player's credentials.
 
+### Experimental live-handoff driver
+
+`PlayerKernelViaProxyPlugin.requestHandoff(primary, target)` is an experimental
+single-use driver for moving a live Java `ProxyConnection` from its current backend
+(A) to a second backend (B). It is a programmatic API; NekoGate's default `PKProbe`
+integration does not trigger it automatically. The core `HandoffCoordinator` owns
+the lifecycle contract and is covered by deterministic unit tests with fake drivers.
+The ViaProxy driver and its bounded staging buffer compile against ViaProxy 3.5.1
+and the buffer policy has unit tests, but a two-real-Minecraft-servers handoff has
+**not** been validated yet. Do not treat it as production-ready transparent migration.
+
+The implemented path is:
+
+1. Connect B through the existing managed, offline secondary session and follow its
+   real LOGIN -> CONFIGURATION -> PLAY progress. A target that fails or closes
+   before PLAY is never exposed to the client.
+2. Hold translated clientbound PLAY packets from B before the cut. The destination's
+   keepalives continue to be answered by the managed secondary runtime and are not
+   duplicated to the client. At 4 MiB of held data, B's `autoRead` is paused to apply
+   TCP backpressure; exceeding the 64 MiB hard limit aborts preparation.
+3. Only after B reaches PLAY, schedule a gate on A's event loop that drops further
+   A-to-client inbound packets, then on the client event loop rebind the private
+   `NetClient.channelFuture` of the original `ProxyConnection` to B's channel.
+   The client channel is not replaced or reconnected. Client serverbound packets
+   consequently traverse B's normal ViaVersion outbound pipeline.
+4. On B's event loop, release the held packets in order to the client and switch to
+   direct forwarding. A's old `Proxy2ServerHandler` is then removed before its
+   socket is closed, so its disconnect callback cannot close the live client.
+
+Known boundaries and failure semantics:
+
+- Java `ProxyConnection` and ViaProxy 3.5.1 internals only (a private NetClient field
+  and the `handler` pipeline name). Other proxy types or changed internals fail
+  closed as unsupported; this is not a general ViaProxy extension API.
+- Only offline-mode primaries whose game-profile UUID is the offline UUID of their
+  name are accepted, and only offline destinations. An online account would receive
+  a different UUID at an offline destination, so it is refused instead of impersonated.
+  The secondary uses the primary's name and derived offline UUID, not a temporary
+  `PKH...` identity. Online authentication, account migration, and credential reuse
+  are not implemented. Client-specific state such as inventory, open containers,
+  signed chat, or in-flight transactions is not synchronized by this low-level driver.
+- Failure before the cut restores forwarding to A where it is still active and
+  closes B. A small gate/rebind failure window can drop some A-to-client packets.
+  Failure after buffered B packets have been released to the client (or a B
+  disconnect after promotion) closes the client rather than mixing two worlds.
+  Rollback is therefore honest best-effort, not a guarantee of lossless recovery.
+- The request is single-use per client channel. Concurrent requests and a new request
+  after success are rejected; a failed request is removed so the caller may retry,
+  subject to whether A is still usable. `abortPrepare` lets coordinator timeout or
+  cancellation release a secondary whose PLAY result has not arrived yet.
+
 ### Adapter diagnostics
 
 All PlayerKernel adapter diagnostics use aligned columns and a stable prefix:

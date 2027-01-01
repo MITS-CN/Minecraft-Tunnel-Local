@@ -41,6 +41,10 @@ public final class ViaProxyBackendSession {
         return this.handle;
     }
 
+    ViaProxyBackendTransport transport() {
+        return this.transport;
+    }
+
     /** Completes after the secondary TCP connection and initial LOGIN hello are sent. */
     public CompletionStage<Void> ready() {
         return this.ready;
