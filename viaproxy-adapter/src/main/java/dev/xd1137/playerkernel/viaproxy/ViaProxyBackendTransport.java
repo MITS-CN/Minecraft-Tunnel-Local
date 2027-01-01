@@ -205,7 +205,11 @@ public final class ViaProxyBackendTransport implements BackendTransport<Packet> 
             if (!clientChannel.isOpen() || !clientChannel.isActive()) {
                 throw new IllegalStateException("primary client channel is not active");
             }
-            if (this.primary.getChannel() == null || !this.primary.getChannel().isOpen()) {
+            // Capture the backend that owned this secondary session at creation time.
+            // A successful handoff replaces primary.channelFuture with the target channel;
+            // closing the retired backend must not close the newly promoted secondary.
+            final Channel primaryBackendAtConnect = this.primary.getChannel();
+            if (primaryBackendAtConnect == null || !primaryBackendAtConnect.isOpen()) {
                 throw new IllegalStateException("primary backend channel is not open");
             }
             if (this.primary.getClientVersion() == null || this.primary.getServerVersion() == null) {
@@ -274,7 +278,15 @@ public final class ViaProxyBackendTransport implements BackendTransport<Packet> 
             );
 
             clientChannel.closeFuture().addListener(ignored -> closeSecondary(created));
-            this.primary.getChannel().closeFuture().addListener(ignored -> closeSecondary(created));
+            primaryBackendAtConnect.closeFuture().addListener(ignored -> {
+                // Ordinary mirrored/secondary sessions belong to the original primary
+                // backend and must close with it. During handoff, however, the primary
+                // ProxyConnection is rebound to the target before this old channel closes.
+                // In that case the secondary is now the live backend and must survive.
+                if (this.primary.getChannel() == primaryBackendAtConnect) {
+                    closeSecondary(created);
+                }
+            });
 
             connectFuture.addListener((ChannelFutureListener) future -> {
                 if (!future.isSuccess()) {
