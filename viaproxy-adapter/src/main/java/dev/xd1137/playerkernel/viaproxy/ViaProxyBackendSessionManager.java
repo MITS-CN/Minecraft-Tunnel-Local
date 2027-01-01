@@ -179,6 +179,21 @@ public final class ViaProxyBackendSessionManager {
         return managedSession.ready;
     }
 
+    /**
+     * Registers lifecycle observations for a managed session. Used by the handoff
+     * driver to follow real protocol progress and to learn why a target closed.
+     */
+    void observe(final UUID sessionId, final Consumer<ProtocolState> progress, final Consumer<Throwable> closed) {
+        Objects.requireNonNull(progress, "progress");
+        Objects.requireNonNull(closed, "closed");
+        final ManagedSession target = this.managed.get(sessionId);
+        if (target == null) {
+            throw new IllegalStateException("backend session is not active");
+        }
+        target.protocolObserver = progress;
+        target.closeObserver = closed;
+    }
+
     private void startConnect(final ManagedSession managedSession) {
         final BackendSession session = managedSession.session;
         final ViaProxyBackendTransport transport = managedSession.transport;
@@ -449,6 +464,14 @@ public final class ViaProxyBackendSessionManager {
                     managedSession.session.id(), managedSession.playerName, event,
                     "protocol=" + previous + " -> " + current
             );
+            final Consumer<ProtocolState> observer = managedSession.protocolObserver;
+            if (observer != null) {
+                try {
+                    observer.accept(current);
+                } catch (final Throwable error) {
+                    error.printStackTrace();
+                }
+            }
         }
     }
 
@@ -556,6 +579,14 @@ public final class ViaProxyBackendSessionManager {
                 "lifecycle=" + managedSession.session.lifecycleState()
                         + (cause == null ? "" : " cause=" + cause)
         );
+        final Consumer<Throwable> observer = managedSession.closeObserver;
+        if (observer != null) {
+            try {
+                observer.accept(cause);
+            } catch (final Throwable error) {
+                error.printStackTrace();
+            }
+        }
         if (managedSession.routeStatsTask != null) {
             managedSession.routeStatsTask.cancel(false);
             this.logRouteStats(managedSession);
@@ -621,6 +652,8 @@ public final class ViaProxyBackendSessionManager {
                 new java.util.concurrent.CopyOnWriteArrayList<>();
         private final CompletableFuture<Void> closeFuture = new CompletableFuture<>();
         private PacketEventDispatcher.Subscription subscription;
+        private volatile Consumer<ProtocolState> protocolObserver;
+        private volatile Consumer<Throwable> closeObserver;
 
         private ManagedSession(
                 final BackendSession session,
