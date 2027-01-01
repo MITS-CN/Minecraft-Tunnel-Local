@@ -48,7 +48,7 @@ Rust 代理负责接入客户端、跟踪连接状态和统计流量；ViaProxy 
 - **Java**：基础 NekoProxy / NekoGate 功能需要 JDK 21 或更高版本：NekoGate 必需的 PlayerKernel ViaProxy 插件使用 Java 21 工具链构建并运行（NekoGate 插件本身仍以 Java 17 为目标）。只有选择安装独立的 Login-Hall 大厅插件时，才需要 Java 25 或更高版本。
 - **ViaProxy**：启动时自动从官方 GitHub Releases 下载最新稳定版（编译 API 基线为 3.5.1），并检查更新；仓库不存储 ViaProxy 成品 JAR。首次启动需要访问 GitHub Releases。
 - **Gradle 构建环境**：首次启动时，项目会调用 `scripts/build-viaproxy-plugin.ps1`（Windows）或 `scripts/build-viaproxy-plugin.sh`（Linux / macOS）自动构建 NekoGate 插件；该步骤不会构建 PlayerKernel，且构建脚本会自动下载 Gradle，无需预装。
-- **PlayerKernel**：NekoGate 运行时依赖 PlayerKernel ViaProxy 插件（`PlayerKernel-ViaProxy-0.1.0-SNAPSHOT.jar`），共享命令运行时现已内置于 PlayerKernel。必须先按下方步骤构建并将该 JAR 安装到 ViaProxy 的 `plugins/` 目录，再安装 NekoGate 插件；不再单独安装 `ViaProxy-CommandAPI`。
+- **PlayerKernel**：PlayerKernel 源码已随本仓库提供在 `PlayerKernel/` 目录（由 [XD1137/PlayerKernel](https://github.com/XD1137/PlayerKernel) 的 `main` 分支通过 `git subtree` 合入，保留上游历史），其中包含共享命令运行时。NekoGate 运行时仍依赖其 ViaProxy 插件 JAR（`PlayerKernel-ViaProxy-0.1.0-SNAPSHOT.jar`），必须先按下方步骤构建并安装到 ViaProxy 的 `plugins/` 目录，再安装 NekoGate 插件；无需另外克隆 PlayerKernel，也不再单独安装 `ViaProxy-CommandAPI`。
 
 ## 快速开始
 
@@ -63,25 +63,23 @@ cd Minecraft-Tunnel-Local
 
 NekoGate 依赖 PlayerKernel 及其内置的共享命令运行时，不再依赖独立的 ViaProxy-CommandAPI 插件。PlayerKernel 适配器需要用运行时使用的 `ViaProxy.jar` 构建；请先准备官方 ViaProxy 运行时 JAR（编译基线为官方 3.5.1，例如放在当前项目根目录并命名为 `ViaProxy.jar`）。如果本地还没有该 JAR，NekoProxy 首次启动时会先下载/更新它，再尝试构建 NekoGate；在 PlayerKernel 适配器就绪之前，后一步会给出缺少 JAR 的提示。
 
-在项目同级目录克隆 XD1137/PlayerKernel，并先构建其 ViaProxy 适配器：
+PlayerKernel 已内嵌在本仓库中，无需另外克隆。使用仓库内的 `PlayerKernel/` 源码构建 ViaProxy 适配器：
 
 ```sh
-git clone https://github.com/XD1137/PlayerKernel.git ../PlayerKernel
-gradle -p ../PlayerKernel -PviaProxyJar="$(pwd)/ViaProxy.jar" :viaproxy-adapter:build
+gradle -p PlayerKernel -PviaProxyJar="$(pwd)/ViaProxy.jar" :viaproxy-adapter:build
 mkdir -p plugins
-cp ../PlayerKernel/viaproxy-adapter/build/libs/PlayerKernel-ViaProxy-0.1.0-SNAPSHOT.jar plugins/
+cp PlayerKernel/viaproxy-adapter/build/libs/PlayerKernel-ViaProxy-0.1.0-SNAPSHOT.jar plugins/
 ```
 
 Windows PowerShell（`-PviaProxyJar` 使用 `ViaProxy.jar` 的绝对路径）：
 
 ```powershell
-git clone https://github.com/XD1137/PlayerKernel.git ..\PlayerKernel
-gradle -p ..\PlayerKernel -PviaProxyJar="$((Resolve-Path .\ViaProxy.jar).Path)" :viaproxy-adapter:build
+gradle -p PlayerKernel -PviaProxyJar="$((Resolve-Path .\ViaProxy.jar).Path)" :viaproxy-adapter:build
 New-Item -ItemType Directory -Force .\plugins | Out-Null
-Copy-Item ..\PlayerKernel\viaproxy-adapter\build\libs\PlayerKernel-ViaProxy-0.1.0-SNAPSHOT.jar .\plugins\
+Copy-Item .\PlayerKernel\viaproxy-adapter\build\libs\PlayerKernel-ViaProxy-0.1.0-SNAPSHOT.jar .\plugins\
 ```
 
-构建 PlayerKernel 适配器需要 JDK 21 工具链。PlayerKernel 中集成共享命令运行时的改动必须位于你检出的分支上，并已生成上述 `PlayerKernel-ViaProxy-0.1.0-SNAPSHOT.jar`。本仓库的 CI 工作流检出 `XD1137/PlayerKernel` 的 `main` 分支并使用相同的 `-PviaProxyJar` 构建参数；只有这些改动进入该分支后，远端 CI 才能成功构建 NekoGate。NekoGate 插件构建通过 Gradle 属性 `playerKernelJar` 读取该 JAR（默认相对于 `viaproxy-plugin` 为 `../../PlayerKernel/viaproxy-adapter/build/libs/PlayerKernel-ViaProxy-0.1.0-SNAPSHOT.jar`），缺失时会直接报告构建前准备错误。
+构建 PlayerKernel 适配器需要 JDK 21 工具链，并需先准备好上述 `ViaProxy.jar`。本仓库的 CI 工作流直接使用内嵌的 `PlayerKernel/` 源码和相同的 `-PviaProxyJar` 构建参数构建适配器，不再检出外部仓库。NekoGate 插件构建通过 Gradle 属性 `playerKernelJar` 读取该 JAR（默认相对于 `viaproxy-plugin` 为 `../PlayerKernel/viaproxy-adapter/build/libs/PlayerKernel-ViaProxy-0.1.0-SNAPSHOT.jar`，也可用 `-PplayerKernelJar=...` 覆盖），缺失时会直接报告构建前准备错误。
 
 ### 3. 构建
 

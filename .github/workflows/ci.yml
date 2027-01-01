@@ -30,7 +30,7 @@ jobs:
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          # PlayerKernel's ViaProxy adapter is built with a Java 21 toolchain.
+          # The bundled PlayerKernel ViaProxy adapter is built with a Java 21 toolchain.
           java-version: '21'
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -47,16 +47,9 @@ jobs:
             exit 1
           }
           python -m py_compile scripts/update-viaproxy.py
-      # Requires XD1137/PlayerKernel at ref main to contain the integrated
-      # command runtime and a buildable :viaproxy-adapter.
-      - name: Check out PlayerKernel
-        uses: actions/checkout@v4
-        with:
-          repository: XD1137/PlayerKernel
-          ref: main
-          path: PlayerKernel
       - name: Download ViaProxy runtime JAR for PlayerKernel
         run: gradle -p viaproxy-plugin downloadViaProxyApi
+      # PlayerKernel is vendored under PlayerKernel/ in this checkout.
       - name: Build PlayerKernel ViaProxy adapter
         working-directory: PlayerKernel
         run: gradle -PviaProxyJar="${{ github.workspace }}/viaproxy-plugin/build/deps/ViaProxy-3.5.1.jar" :viaproxy-adapter:build --no-daemon

@@ -21,22 +21,21 @@ Packet-injection failures include the full Java stack trace and context such as 
 
 ## Build
 
-Requires JDK 21+, Gradle, the sibling PlayerKernel checkout, and a ViaProxy runtime JAR. The PlayerKernel ViaProxy adapter is built with a Java 21 toolchain against the `ViaProxy.jar` it will run with; build it before NekoGate:
+Requires JDK 21+, Gradle, the bundled `PlayerKernel/` source tree (vendored from [XD1137/PlayerKernel](https://github.com/XD1137/PlayerKernel) through `git subtree`), and a ViaProxy runtime JAR. The PlayerKernel ViaProxy adapter is built with a Java 21 toolchain against the `ViaProxy.jar` it will run with; build it from the repository root before NekoGate:
 
-    git clone https://github.com/XD1137/PlayerKernel.git ../PlayerKernel
-    gradle -p ../PlayerKernel -PviaProxyJar="$(pwd)/ViaProxy.jar" :viaproxy-adapter:build
-    gradle -p viaproxy-plugin clean build -PplayerKernelJar=../../PlayerKernel/viaproxy-adapter/build/libs/PlayerKernel-ViaProxy-0.1.0-SNAPSHOT.jar
+    gradle -p PlayerKernel -PviaProxyJar="$(pwd)/ViaProxy.jar" :viaproxy-adapter:build
+    gradle -p viaproxy-plugin clean build
 
-`-PviaProxyJar` must be the absolute path to the runtime `ViaProxy.jar` (or otherwise resolve correctly from the PlayerKernel project). The NekoGate plugin compiles against the official ViaProxy 3.5.1 API from the ViaVersion Maven repository and downloads that compile-time JAR itself; it does not build PlayerKernel.
+`-PviaProxyJar` must be the absolute path to the runtime `ViaProxy.jar` (or otherwise resolve correctly from the PlayerKernel project). The NekoGate plugin compiles against the official ViaProxy 3.5.1 API from the ViaVersion Maven repository and downloads that compile-time JAR itself; it does not build PlayerKernel. By default it locates the adapter at `../PlayerKernel/viaproxy-adapter/build/libs/PlayerKernel-ViaProxy-0.1.0-SNAPSHOT.jar` relative to `viaproxy-plugin`; use `-PplayerKernelJar=...` to override that path.
 
 The resulting JARs are:
 
 - `viaproxy-plugin/build/libs/nekogate-viaproxy-plugin.jar`
-- `../PlayerKernel/viaproxy-adapter/build/libs/PlayerKernel-ViaProxy-0.1.0-SNAPSHOT.jar`
+- `PlayerKernel/viaproxy-adapter/build/libs/PlayerKernel-ViaProxy-0.1.0-SNAPSHOT.jar`
 
 Install both JARs in ViaProxy's `plugins/` directory. ViaProxy loads PlayerKernel first because NekoGate declares it as a required plugin dependency. The PlayerKernel adapter JAR is compile-only for NekoGate and is not shaded into NekoGate; it is the PlayerKernel ViaProxy plugin and bundles the shared command runtime. `ViaProxy-CommandAPI` is no longer installed separately. The plugin control listener binds only to loopback on port 25626.
 
-The CI workflows check out `XD1137/PlayerKernel` at `main`, build `:viaproxy-adapter` with `-PviaProxyJar`, and install both JARs. The PlayerKernel changes that integrate the command runtime must be available on that branch before those jobs can succeed.
+The CI workflows build `:viaproxy-adapter` from the vendored `PlayerKernel/` source tree with `-PviaProxyJar`, then install both JARs; they do not check out an external PlayerKernel repository.
 
 ## Player activity audit log
 

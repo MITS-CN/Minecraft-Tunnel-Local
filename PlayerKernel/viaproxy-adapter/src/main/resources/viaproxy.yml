@@ -1,0 +1,5 @@
+name: PlayerKernel
+author: XD1137
+version: 0.1.0
+main: dev.xd1137.playerkernel.viaproxy.PlayerKernelViaProxyPlugin
+min-version: 3.5.0
