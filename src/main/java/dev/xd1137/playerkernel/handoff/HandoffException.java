@@ -8,6 +8,8 @@ public final class HandoffException extends RuntimeException {
         PRIMARY_INACTIVE,
         UNSUPPORTED_IDENTITY,
         UNSUPPORTED_PROTOCOL,
+        UNSUPPORTED_PLAYER_STATE,
+        PLAYER_STATE_MIGRATION_FAILED,
         CONCURRENT_ATTEMPT,
         TARGET_CONNECT_FAILED,
         TARGET_LOGIN_FAILED,
@@ -16,7 +18,8 @@ public final class HandoffException extends RuntimeException {
         TARGET_DISCONNECTED,
         SWITCH_FAILED,
         ROLLBACK_FAILED,
-        CLIENT_CLOSED
+        CLIENT_CLOSED,
+        NO_ACTIVE_ATTEMPT
     }
 
     private final Reason reason;

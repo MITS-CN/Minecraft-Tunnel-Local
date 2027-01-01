@@ -25,7 +25,7 @@ Experiments in the separate Temporary-test repository established that:
 5. ViaCodec translates packets on the secondary pipeline. The remaining gameplay packet gaps were traced to NetMinecraft's decoder registry coverage, not a missing ViaCodec pass.
 6. NetMinecraft's UnknownPacket retains the packet ID and complete raw payload. The default registry does not yet decode most gameplay packet classes.
 
-These experiments validated the low-level ViaProxy construction and protocol path. The public PlayerKernel session API now exists; the new opt-in PLAY packet route still requires runtime validation against a real client and backend. This is not a claim that arbitrary gameplay packets are universally safe to mirror.
+These experiments validated the low-level ViaProxy construction and protocol path. The public PlayerKernel session API now exists, and the opt-in live-handoff route has since been exercised with real clients and backends in an isolated loopback environment. The supported claim is deliberately narrow: offline-mode, local-file player state that was already flushed, with a prepared destination and the documented limitations below. This is not a claim that arbitrary gameplay packets or player state are universally safe to mirror or migrate.
 
 ## Development stages
 
@@ -35,11 +35,11 @@ Completed:
 3. Packet event dispatch for decoded packets and raw/unknown packets.
 4. Explicit session lifecycle, session creation, subscriptions, and outbound packet APIs.
 5. Shared ViaProxy command runtime with Brigadier tree merging, dispatch, permission checks, and contextual completion, integrated into the PlayerKernel plugin and artifact.
+6. Compile and validate LOGIN/CONFIGURATION on the formal adapter against the pinned ViaProxy runtime and real backends.
+7. Exercise opt-in live handoff, including translated legacy-client PLAY traffic, sustained post-handoff play, explicit refusal on unsafe state, and rollback/reconciliation on failed attachment, against real isolated backends and clients.
+8. Document the verified runtime combinations, evidence, build requirements, and compatibility boundaries below and in `scripts/real-loopback/README.md`.
 
-In progress:
-6. Compile and validate LOGIN/CONFIGURATION on the formal adapter against the pinned ViaProxy runtime and a real backend.
-7. Validate opt-in PLAY packet routing, sustained traffic, and isolation against real clients/backends.
-8. Document supported protocol/runtime combinations and compatibility boundaries.
+The handoff remains an experimental offline loopback capability rather than a production migration service. World terrain, online-mode accounts, general mod/quest state, and arbitrary live server internals are outside its supported scope.
 
 ## Session core
 
@@ -248,13 +248,13 @@ then `chunkX`) and exposes both coordinates. Other unregistered PLAY packets con
 through the event API as `UnknownPacket` envelopes with their mapped type (when known),
 packet ID, and raw payload intact.
 
-The independent STATUS round-trip and LOGIN/CONFIGURATION/PLAY adapter
-have been exercised against the local ViaProxy runtime. The adapter CI also compiles
-against the pinned ViaProxy 3.5.1 runtime. Real-world PLAY packet routing still needs
-an end-to-end run with a primary client and a second backend. Offline-mode is the
-supported initial path; servers requiring online encryption authentication are
-detected and the secondary session is closed without attempting to impersonate the
-primary player's credentials.
+The independent STATUS round-trip and LOGIN/CONFIGURATION/PLAY adapter have been
+exercised against the local ViaProxy runtime with isolated 1.20.1 and 1.20.4
+clients, a primary backend and a second backend. The adapter CI also compiles against
+the pinned ViaProxy 3.5.1 runtime. That loopback evidence is not production
+qualification. Offline-mode is the supported initial path; servers requiring online
+encryption authentication are detected and the secondary session is closed without
+attempting to impersonate the primary player's credentials.
 
 ### Experimental live-handoff driver
 
@@ -264,8 +264,134 @@ single-use driver for moving a live Java `ProxyConnection` from its current back
 integration does not trigger it automatically. The core `HandoffCoordinator` owns
 the lifecycle contract and is covered by deterministic unit tests with fake drivers.
 The ViaProxy driver and its bounded staging buffer compile against ViaProxy 3.5.1
-and the buffer policy has unit tests, but a two-real-Minecraft-servers handoff has
-**not** been validated yet. Do not treat it as production-ready transparent migration.
+and the buffer policy has unit tests. Real 1.20.1 and 1.20.4 experiments established
+that rebinding the backend channel can work, but rebinding alone only selects the
+destination's packaged connection and protocol state.
+
+**The handoff request is fail-closed by default.** `requestHandoff(primary, target)`
+refuses with `UNSUPPORTED_PLAYER_STATE` before opening a secondary connection unless
+the caller explicitly selects one of two alternatives. The default never silently
+loses items, experience, effects, game mode or world state.
+
+#### Opt-in offline playerdata snapshot (experimental)
+
+`HandoffOptions.offlineFileSnapshot(sourcePlayerData, targetPlayerDataDirectory)` is
+a deliberately narrow local-file policy for an offline-mode backend whose player
+data has already been flushed by the operator. The equivalent JVM options are:
+
+```text
+-Dplayerkernel.handoff.playerStateMode=offline-file-snapshot
+-Dplayerkernel.handoff.sourcePlayerData=E:\path\to\source\world\playerdata\<uuid>.dat
+-Dplayerkernel.handoff.targetPlayerDataDir=E:\path\to\target\world\playerdata
+```
+
+Both absolute paths and the exact mode are required; an incomplete or unknown mode
+falls back to refusal. The source is boundedly decoded and checked for a valid gzip
+NBT root, supported `DataVersion`, the exact offline UUID of the authenticated
+primary name, and finite position/rotation/motion values. The destination directory
+must exist and its UUID file must not be loaded by the destination player yet. The
+plugin stages the validated source bytes as the destination's `<uuid>.dat` only
+after a target handoff request, connects the secondary, and keeps the previous
+destination bytes (or the fact that no file existed) for rollback until the target
+has completed LOGIN, CONFIGURATION and PLAY and is attached. A pre-attachment
+failure restores those previous bytes. A successful attachment commits the staged
+snapshot; later destination disconnects do not roll it back.
+
+##### Optional vanilla statistics and advancements
+
+The base file-snapshot policy still copies only `<uuid>.dat`. To include vanilla
+progression stored outside that NBT file, explicitly add:
+
+```text
+-Dplayerkernel.handoff.includePlayerProgress=true
+```
+
+This flag is `false` by default and requires both playerdata paths above; any other
+value or an incomplete configuration falls back to refusal. With it enabled, the
+driver also requires the standard vanilla files
+`source/world/stats/<uuid>.json` and `source/world/advancements/<uuid>.json`, using
+the same source world and offline UUID. Both must exist as bounded valid UTF-8 JSON
+with the verified vanilla `DataVersion` 3465 (1.20.1) or 3700 (1.20.4) structure:
+statistics contain non-negative integer counters, and advancements contain
+`criteria` timestamp strings plus a boolean `done` and the root `DataVersion`.
+Unknown versions, malformed or duplicate keys, missing files and oversized inputs
+are refused before destination files are touched.
+
+The `.dat`, statistics and advancements files are staged as one rollback unit.
+Existing destination bytes are retained in memory for each file; a pre-attachment
+failure or cancellation restores every file (or deletes files that did not exist),
+while a successful attachment commits all three. Staging and rollback use
+per-file atomic replacement where the filesystem supports it, and each artifact
+logs its own staged/committed/restored event and SHA-256 where applicable.
+Other players' files are untouched. Rollback exchanges files while a destination
+server may still be finishing the failed login or flushing its player save. To
+cover that late write, the driver keeps the failed attachment's cleanup pending and
+schedules two reconciliation passes (250 ms and a further 1 s). Each pass is bound
+to the failed attempt's per-file generation and restores or removes an artifact only
+when it still contains that attempt's bytes. A commit or a newer retry invalidates
+the old generation, so a late pass cannot overwrite attached or newer state. The
+unit tests simulate late saves for both newly created and previously existing files.
+This is a bounded, best-effort reconciliation rather than a lock on the destination
+server: an operator should still verify a failed target and clean it before reuse.
+
+An isolated local 1.20.4 run moved a real client from A to B with inventory, armor,
+XP, effects, statistics and advancements. B's command state matched the source
+snapshot, and after play its saved statistics showed new walked distance and its
+saved advancements retained every old criterion plus a newly visited biome. A
+second run forced an unavailable destination after all three files were staged:
+the client stayed on A and all sentinel files were restored byte-for-byte. This is
+an offline loopback compatibility result, not a multi-version or production
+guarantee.
+
+For protocol 763 (1.20.1 client/source), ViaProxy completes LOGIN without a
+configuration round trip. The adapter advances both its backend packet registry
+and the shared client-side encoder registry to PLAY before releasing held PLAY
+packets. Advancing only the backend registry leaves the client encoder on LOGIN,
+which produces a truncated/extra-byte bundle error on the first destination
+packets. A real 1.20.1 client loopback run confirmed continued presence on the
+1.20.4 destination after the client-side registry was advanced too. The regression
+test `ViaProxyBackendTransportLegacyStateTest` locks the two-registry transition.
+
+The clean repeat run on commit `f89bfb9` is important when reading older evidence.
+A previous run reused a destination still containing files from a failed attempt
+and observed a source stack of 10 dirt becoming 20 on the destination. Repeating
+with all three destination files absent (`replacedExisting=false`) preserved the
+stack at 10, as shown both by the real 1.20.1 client's inventory and destination
+RCON; it stayed at 10 after walking on B. The destination logged the client's chat
+and rewrote its own playerdata and statistics. A dirty target can still contaminate
+migrated state; the snapshot format is not a substitute for clean target storage.
+
+The reconciliation follow-up was rebuilt with the adapter's Java 21 bytecode target
+(class-file major version 65) and retested end to end. On a clean target the real
+1.20.1 client remained on B and playable well past the reconciliation window, the
+destination RCON reported the same stack of 10, and movement and chat reached B.
+The repeatable procedure and artifacts are listed in
+`scripts/real-loopback/README.md`.
+
+The base policy transfers one already-persisted **player-data file**; the optional
+flag above adds only the two named vanilla JSON progress files. Neither is an
+atomic save or a general world migration. The destination world must already have
+appropriate blocks/chunks at the migrated position, and must not have the player's
+data cached or concurrently rewrite it during staging. World terrain, entities,
+other progression (for example quests or mod data), online-mode accounts,
+remote backends, open-container state, signed-chat history and in-flight
+transactions are not synchronized by this mechanism. Keep the source quiescent or
+paused around its flush; an operator must not use this as a zero-downtime backup or
+duplication mechanism. Statistics and advancements are read only as snapshots; the
+destination is expected to rewrite them during subsequent play. The policy is
+covered by adapter unit tests and was exercised
+in an isolated loopback 1.20.4 run: a real client moved from A to B with its
+inventory, armor, XP and effects intact and then walked on B; a separate forced
+connection failure logged pre-attachment rollback and restored the sentinel
+destination bytes exactly while the client stayed on A. Those are offline local
+compatibility results, not a guarantee for production servers.
+
+The older state-destructive channel-switch experiment remains reproducible only
+through `requestHandoff(primary, target, HandoffOptions.unsafePlayerStateDiscard())`
+or the explicit JVM opt-in `-Dplayerkernel.handoff.unsafeStateDiscard=true`. That
+switch is for **disposable test characters only**; it is not a migration and must
+not be enabled for real players. It is mutually exclusive with file-snapshot mode.
+Do not treat either opt-in as production-ready transparent migration.
 
 The implemented path is:
 
@@ -295,8 +421,18 @@ Known boundaries and failure semantics:
   a different UUID at an offline destination, so it is refused instead of impersonated.
   The secondary uses the primary's name and derived offline UUID, not a temporary
   `PKH...` identity. Online authentication, account migration, and credential reuse
-  are not implemented. Client-specific state such as inventory, open containers,
-  signed chat, or in-flight transactions is not synchronized by this low-level driver.
+  are not implemented.
+- **The default and unsafe-discard paths do not migrate player state.** A real
+  creative 1.20.4 destination with empty inventory, zero experience and no effects
+  replaced a survival source holding a diamond sword, golden apples, 33 cobblestone,
+  diamond armor, 17 levels / 43 XP and absorption + speed. The destination server's
+  authoritative state was empty while the old client HUD briefly retained the source
+  effects. That experiment is recorded outside this repository as the Round 4 state
+  audit. The unsafe opt-in intentionally preserves only that low-level channel-switch
+  behavior. It does not clear the stale HUD, copy source world state or synchronize
+  open containers, signed chat or in-flight transactions. Only the explicit
+  offline-file-snapshot policy above stages authoritative player NBT, and its limits
+  are described in that section.
 - Failure before the cut restores forwarding to A where it is still active and
   closes B. A small gate/rebind failure window can drop some A-to-client packets.
   Failure after buffered B packets have been released to the client (or a B

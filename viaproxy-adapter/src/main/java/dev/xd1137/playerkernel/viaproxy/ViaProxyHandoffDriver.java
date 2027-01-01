@@ -20,6 +20,7 @@ import net.raphimc.viaproxy.proxy.proxy2server.Proxy2ServerHandler;
 import net.raphimc.viaproxy.proxy.session.ProxyConnection;
 
 import java.lang.reflect.Field;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.Objects;
 import java.util.UUID;
@@ -27,7 +28,9 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
 /**
@@ -56,6 +59,7 @@ final class ViaProxyHandoffDriver implements HandoffDriver<Packet>, HandoffTarge
 
     private final ViaProxyBackendSessionManager manager;
     private final ProxyConnection primary;
+    private final HandoffOptions options;
     private final Channel clientChannel;
     private final Channel oldBackend;
     private final Object lock = new Object();
@@ -67,20 +71,27 @@ final class ViaProxyHandoffDriver implements HandoffDriver<Packet>, HandoffTarge
     private volatile Phase phase = Phase.IDLE;
     private volatile BackendEndpoint endpoint;
     private volatile ViaProxyBackendSession session;
-    private volatile Channel targetChannel;
+    private final AtomicReference<HandoffException> primaryLoss = new AtomicReference<>();
     private volatile Consumer<ProtocolState> progress = ignored -> { };
     private volatile ProtocolState lastProtocol = ProtocolState.HANDSHAKING;
     private volatile HandoffGate gate;
     private volatile ChannelFuture oldChannelFuture;
     private volatile CompletableFuture<Void> targetClosed;
     private volatile String playerName;
+    private volatile OfflinePlayerDataMigration playerDataMigration;
     private boolean autoReadPaused;
     private final HandoffPlayBuffer heldPlayPackets =
             new HandoffPlayBuffer(BUFFER_PAUSE_BYTES, BUFFER_HARD_LIMIT_BYTES);
 
     ViaProxyHandoffDriver(final ViaProxyBackendSessionManager manager, final ProxyConnection primary) {
+        this(manager, primary, HandoffOptions.safeDefaults());
+    }
+
+    ViaProxyHandoffDriver(final ViaProxyBackendSessionManager manager, final ProxyConnection primary,
+                          final HandoffOptions options) {
         this.manager = Objects.requireNonNull(manager, "manager");
         this.primary = Objects.requireNonNull(primary, "primary");
+        this.options = Objects.requireNonNull(options, "options");
         this.clientChannel = Objects.requireNonNull(primary.getC2P(), "primary client channel");
         this.oldBackend = Objects.requireNonNull(primary.getChannel(), "primary backend channel");
     }
@@ -98,10 +109,11 @@ final class ViaProxyHandoffDriver implements HandoffDriver<Packet>, HandoffTarge
         }
         try {
             validatePrimary();
+            requireSupportedPlayerStatePolicy(this.options);
+            stagePlayerDataMigration();
             final ViaProxyBackendSession created =
                     this.manager.createOfflineSession(this.primary, target, this.playerName);
             this.session = created;
-            this.targetChannel = created.transport().secondaryChannel();
             this.phase = Phase.PREPARING;
             created.subscribe(envelope -> { }, error -> { });
             this.manager.observe(created.id(), this::onProtocol, this::onSessionClosed);
@@ -119,6 +131,56 @@ final class ViaProxyHandoffDriver implements HandoffDriver<Packet>, HandoffTarge
                     HandoffException.Reason.TARGET_CONNECT_FAILED, "could not create handoff target", error));
         }
         return this.prepared;
+    }
+
+    /**
+     * Refuse before opening a secondary connection unless the caller explicitly
+     * selected either the narrow offline file-snapshot migration or disposable
+     * state-loss mode. Online accounts, live save synchronization and general
+     * world migration remain unsupported.
+     */
+    static void requireSupportedPlayerStatePolicy(final HandoffOptions options) {
+        if (!options.permitsHandoff()) {
+            throw new HandoffException(
+                    HandoffException.Reason.UNSUPPORTED_PLAYER_STATE,
+                    "authoritative player-state migration is not configured; refusing to replace the live player "
+                            + "with destination login defaults (inventory, equipment, experience, game mode, "
+                            + "effects and world state would be lost). For a local offline snapshot, set -D"
+                            + HandoffOptions.PLAYER_STATE_MODE_PROPERTY + "="
+                            + HandoffOptions.OFFLINE_FILE_SNAPSHOT_MODE + " with flushed source and destination "
+                            + "playerdata paths; for a disposable test session only, set -D"
+                            + HandoffOptions.UNSAFE_PLAYER_STATE_DISCARD_PROPERTY + "=true");
+        }
+    }
+
+    private void stagePlayerDataMigration() {
+        if (!this.options.usesOfflineFileSnapshot()) {
+            return;
+        }
+        final UUID offlineId = UUID.nameUUIDFromBytes(
+                ("OfflinePlayer:" + this.playerName).getBytes(StandardCharsets.UTF_8));
+        try {
+            this.playerDataMigration = OfflinePlayerDataMigration.apply(
+                    this.options.sourcePlayerData(), this.options.targetPlayerDataDirectory(),
+                    offlineId, this.playerName, this.options.includePlayerProgress());
+        } catch (final IOException | RuntimeException error) {
+            throw new HandoffException(HandoffException.Reason.PLAYER_STATE_MIGRATION_FAILED,
+                    "could not stage validated offline playerdata snapshot: " + error.getMessage(), error);
+        }
+    }
+
+    private void commitPlayerDataMigration(final String reason) {
+        final OfflinePlayerDataMigration migration = this.playerDataMigration;
+        if (migration != null) {
+            migration.commit(reason);
+        }
+    }
+
+    private void restorePlayerDataMigration(final String reason) {
+        final OfflinePlayerDataMigration migration = this.playerDataMigration;
+        if (migration != null) {
+            migration.restore(reason);
+        }
     }
 
     private void validatePrimary() {
@@ -174,7 +236,8 @@ final class ViaProxyHandoffDriver implements HandoffDriver<Packet>, HandoffTarge
             return;
         }
         final ViaProxyBackendSession target = this.session;
-        if (target == null || !target.isConnected() || this.targetChannel == null || !this.targetChannel.isActive()) {
+        final Channel targetChannel = this.targetChannel();
+        if (target == null || !target.isConnected() || targetChannel == null || !targetChannel.isActive()) {
             return;
         }
         synchronized (this.lock) {
@@ -189,10 +252,9 @@ final class ViaProxyHandoffDriver implements HandoffDriver<Packet>, HandoffTarge
     private void onSessionClosed(final Throwable cause) {
         final Throwable effective = unwrap(cause);
         switch (this.phase) {
-            case PREPARING, READY -> this.failPrepare(effective == null
-                    ? new HandoffException(HandoffException.Reason.TARGET_DISCONNECTED,
-                            "target session closed before attachment")
-                    : this.classify(effective));
+            case PREPARING, READY -> this.failPrepare(this.classify(effective == null
+                    ? new IllegalStateException("secondary backend closed before attachment")
+                    : effective));
             case FORWARDING -> {
                 // The promoted session is owned by the manager. Once the old
                 // backend has been retired there is no safe fallback; closing
@@ -213,6 +275,20 @@ final class ViaProxyHandoffDriver implements HandoffDriver<Packet>, HandoffTarge
         if (this.phase == Phase.PREPARING) {
             this.failPrepare(this.classify(cause));
         }
+    }
+
+    @Override
+    public void onPrimaryClientLost() {
+        this.primaryLoss.compareAndSet(null, new HandoffException(
+                HandoffException.Reason.CLIENT_CLOSED,
+                "primary client disconnected before handoff attachment"));
+    }
+
+    @Override
+    public void onPrimaryBackendLost() {
+        this.primaryLoss.compareAndSet(null, new HandoffException(
+                HandoffException.Reason.PRIMARY_INACTIVE,
+                "primary backend disconnected before handoff attachment"));
     }
 
     @Override
@@ -240,9 +316,10 @@ final class ViaProxyHandoffDriver implements HandoffDriver<Packet>, HandoffTarge
                         "target initial world state exceeds the handoff buffer limit"));
                 return;
             }
-            if (this.heldPlayPackets.backpressureRequested() && !this.autoReadPaused && this.targetChannel != null) {
+            final Channel targetChannel = this.targetChannel();
+            if (this.heldPlayPackets.backpressureRequested() && !this.autoReadPaused && targetChannel != null) {
                 this.autoReadPaused = true;
-                this.targetChannel.config().setAutoRead(false);
+                targetChannel.config().setAutoRead(false);
             }
         } else if (current == Phase.FORWARDING) {
             this.clientChannel.writeAndFlush(packet);
@@ -261,13 +338,27 @@ final class ViaProxyHandoffDriver implements HandoffDriver<Packet>, HandoffTarge
     }
 
     private HandoffException classify(final Throwable error) {
+        final HandoffException lost = this.primaryLoss.get();
+        if (lost != null) {
+            return lost;
+        }
+        return classifyTargetFailure(this.lastProtocol, unwrap(error));
+    }
+
+    /**
+     * Classifies a failure only after the adapter has established that the primary
+     * client and original backend are still responsible for the closure. Otherwise
+     * the secondary being torn down by either side would be misreported as a target
+     * LOGIN/CONFIGURATION failure.
+     */
+    static HandoffException classifyTargetFailure(final ProtocolState protocol, final Throwable error) {
         final Throwable cause = unwrap(error);
         final String message = cause == null ? "" : String.valueOf(cause.getMessage());
         if (message.contains("online authentication") || message.contains("encryption")) {
             return new HandoffException(HandoffException.Reason.UNSUPPORTED_IDENTITY,
                     "target requires online authentication; secondary sessions are offline-mode only", cause);
         }
-        return switch (this.lastProtocol) {
+        return switch (protocol) {
             case LOGIN -> new HandoffException(HandoffException.Reason.TARGET_LOGIN_FAILED,
                     "target LOGIN failed", cause);
             case CONFIGURATION -> new HandoffException(HandoffException.Reason.TARGET_CONFIGURATION_FAILED,
@@ -298,9 +389,12 @@ final class ViaProxyHandoffDriver implements HandoffDriver<Packet>, HandoffTarge
                 ? CompletableFuture.completedFuture(null) : this.closeTarget();
         closed.whenComplete((ignored, closeError) -> {
             if (closeError != null) {
+                PlayerKernelLog.plugin("PLAYER_STATE_ROLLBACK_SKIPPED",
+                        "player=" + this.playerName + " reason=target-close-unconfirmed");
                 this.cleanup.completeExceptionally(closeError);
                 this.switched.completeExceptionally(error);
             } else {
+                restorePlayerDataMigration("preparation-failed");
                 this.cleanup.complete(null);
                 this.switched.completeExceptionally(error);
             }
@@ -358,8 +452,8 @@ final class ViaProxyHandoffDriver implements HandoffDriver<Packet>, HandoffTarge
 
     /** Runs on the client event loop so client writes observe the rebind atomically. */
     private void cutOnClientEventLoop() {
+        final Channel target = this.targetChannel();
         try {
-            final Channel target = this.targetChannel;
             if (!this.clientChannel.isActive() || !this.clientChannel.isOpen()) {
                 throw new HandoffException(HandoffException.Reason.CLIENT_CLOSED, "client closed before attachment");
             }
@@ -386,7 +480,7 @@ final class ViaProxyHandoffDriver implements HandoffDriver<Packet>, HandoffTarge
             return;
         }
         try {
-            this.targetChannel.eventLoop().execute(this::activateOnTargetEventLoop);
+            target.eventLoop().execute(this::activateOnTargetEventLoop);
         } catch (final Throwable error) {
             this.undoCut(error);
         }
@@ -394,7 +488,7 @@ final class ViaProxyHandoffDriver implements HandoffDriver<Packet>, HandoffTarge
 
     /** Runs on the target event loop; ordered with every held/delivered backend packet. */
     private void activateOnTargetEventLoop() {
-        final Channel target = this.targetChannel;
+        final Channel target = this.targetChannel();
         if (this.phase != Phase.SWITCHED || target == null || !target.isActive() || this.session == null
                 || this.session.lifecycleState() != SessionLifecycleState.CONNECTED) {
             this.undoCut(new HandoffException(HandoffException.Reason.TARGET_DISCONNECTED,
@@ -411,11 +505,13 @@ final class ViaProxyHandoffDriver implements HandoffDriver<Packet>, HandoffTarge
                 this.clientChannel.writeAndFlush(packet);
             }
             this.phase = Phase.FORWARDING;
+            commitPlayerDataMigration("target-attached");
             this.switched.complete(null);
         } catch (final Throwable error) {
             // Some clientbound packets may already have been scheduled. Restoring
             // A would mix two worlds, so terminate instead of claiming rollback.
             this.phase = Phase.FORWARDING;
+            commitPlayerDataMigration("target-attached-during-forward-failure");
             this.switched.completeExceptionally(new HandoffException(
                     HandoffException.Reason.ROLLBACK_FAILED,
                     "target attachment failed after buffered packets were released", error));
@@ -534,15 +630,50 @@ final class ViaProxyHandoffDriver implements HandoffDriver<Packet>, HandoffTarge
             try {
                 this.session.closeAsync().whenComplete((ignored, error) -> {
                     if (error != null) {
+                        PlayerKernelLog.plugin("PLAYER_STATE_ROLLBACK_SKIPPED",
+                                "player=" + this.playerName + " reason=target-close-unconfirmed");
                         closing.completeExceptionally(error);
                     } else {
-                        closing.complete(null);
+                        if (this.phase != Phase.FORWARDING) {
+                            restorePlayerDataMigration("pre-attachment-rollback");
+                            reconcilePlayerDataAfterLateTargetSave(closing);
+                        } else {
+                            closing.complete(null);
+                        }
                     }
                 });
             } catch (final Throwable error) {
                 closing.completeExceptionally(error);
             }
             return closing;
+        }
+    }
+
+    /**
+     * A rejected destination can save the player it briefly loaded after our
+     * first rollback ran. Keep this failed transaction's cleanup open across a
+     * short grace period and reconcile only snapshots that actually reappeared
+     * or changed. A newer attempt increments the per-path generation, making
+     * these passes harmless no-ops for its files.
+     */
+    private void reconcilePlayerDataAfterLateTargetSave(final CompletableFuture<Void> closing) {
+        if (this.playerDataMigration == null) {
+            closing.complete(null);
+            return;
+        }
+        final var first = CompletableFuture.runAsync(
+                () -> reconcilePlayerDataMigration("late-target-save"),
+                CompletableFuture.delayedExecutor(250, TimeUnit.MILLISECONDS));
+        first.thenCompose(ignored -> CompletableFuture.runAsync(
+                        () -> reconcilePlayerDataMigration("late-target-save-grace"),
+                        CompletableFuture.delayedExecutor(1_000, TimeUnit.MILLISECONDS)))
+                .whenComplete((ignored, error) -> closing.complete(null));
+    }
+
+    private void reconcilePlayerDataMigration(final String reason) {
+        final OfflinePlayerDataMigration migration = this.playerDataMigration;
+        if (migration != null) {
+            migration.reconcileRestored(reason);
         }
     }
 
@@ -559,6 +690,15 @@ final class ViaProxyHandoffDriver implements HandoffDriver<Packet>, HandoffTarge
             this.prepared.cancel(false);
         }
         return this.session == null ? CompletableFuture.completedFuture(null) : this.closeTarget();
+    }
+
+    /**
+     * The Netty channel is created asynchronously after the public session. Always
+     * resolve it from the transport instead of caching the null seen at creation time.
+     */
+    private Channel targetChannel() {
+        final ViaProxyBackendSession current = this.session;
+        return current == null ? null : current.transport().secondaryChannel();
     }
 
     private static Throwable unwrap(final Throwable error) {
