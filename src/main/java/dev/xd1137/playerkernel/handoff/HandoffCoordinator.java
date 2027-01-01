@@ -206,7 +206,13 @@ public final class HandoffCoordinator<P> {
                     || this.state == HandoffState.FAILED;
             alreadyFailed = this.result != null && this.result.isDone();
             if (!late && !alreadyFailed && unwrapped == null && prepared != null) {
+                // Publish the staged target and READY transition atomically. A timeout
+                // between separate synchronized blocks could otherwise start rollback
+                // and then have this callback overwrite ROLLING_BACK with READY.
                 this.target = prepared;
+                if (!this.closeRequested) {
+                    this.state = HandoffState.READY;
+                }
             }
         }
         if (late || alreadyFailed) {
@@ -227,14 +233,6 @@ public final class HandoffCoordinator<P> {
             return;
         }
 
-        synchronized (this.lock) {
-            if (this.closeRequested) {
-                // cancel() may race with a synchronously completed prepare future.
-                this.target = prepared;
-            } else {
-                this.state = HandoffState.READY;
-            }
-        }
         if (this.closeRequested) {
             this.failBeforeCommit(new HandoffException(
                     HandoffException.Reason.CLIENT_CLOSED, "handoff cancelled while preparing"
