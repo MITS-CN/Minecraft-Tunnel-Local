@@ -28,6 +28,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
@@ -635,14 +636,44 @@ final class ViaProxyHandoffDriver implements HandoffDriver<Packet>, HandoffTarge
                     } else {
                         if (this.phase != Phase.FORWARDING) {
                             restorePlayerDataMigration("pre-attachment-rollback");
+                            reconcilePlayerDataAfterLateTargetSave(closing);
+                        } else {
+                            closing.complete(null);
                         }
-                        closing.complete(null);
                     }
                 });
             } catch (final Throwable error) {
                 closing.completeExceptionally(error);
             }
             return closing;
+        }
+    }
+
+    /**
+     * A rejected destination can save the player it briefly loaded after our
+     * first rollback ran. Keep this failed transaction's cleanup open across a
+     * short grace period and reconcile only snapshots that actually reappeared
+     * or changed. A newer attempt increments the per-path generation, making
+     * these passes harmless no-ops for its files.
+     */
+    private void reconcilePlayerDataAfterLateTargetSave(final CompletableFuture<Void> closing) {
+        if (this.playerDataMigration == null) {
+            closing.complete(null);
+            return;
+        }
+        final var first = CompletableFuture.runAsync(
+                () -> reconcilePlayerDataMigration("late-target-save"),
+                CompletableFuture.delayedExecutor(250, TimeUnit.MILLISECONDS));
+        first.thenCompose(ignored -> CompletableFuture.runAsync(
+                        () -> reconcilePlayerDataMigration("late-target-save-grace"),
+                        CompletableFuture.delayedExecutor(1_000, TimeUnit.MILLISECONDS)))
+                .whenComplete((ignored, error) -> closing.complete(null));
+    }
+
+    private void reconcilePlayerDataMigration(final String reason) {
+        final OfflinePlayerDataMigration migration = this.playerDataMigration;
+        if (migration != null) {
+            migration.reconcileRestored(reason);
         }
     }
 

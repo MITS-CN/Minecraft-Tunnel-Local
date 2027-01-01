@@ -162,6 +162,76 @@ class OfflinePlayerProgressMigrationTest {
     }
 
     @Test
+    void lateDestinationSaveAfterRollbackIsReconciledWithoutTouchingAttachedState() throws Exception {
+        final Fixture fixture = fixture(false, false);
+        final OfflinePlayerDataMigration migration = OfflinePlayerDataMigration.apply(
+                fixture.sourceData, fixture.targetPlayerdata, OFFLINE_ID, PLAYER, true);
+        migration.restore("unit-preparation-failed");
+        assertFalse(Files.exists(fixture.targetStats));
+        assertFalse(Files.exists(fixture.targetAdvancements));
+
+        // Simulate the rejected destination flushing its in-memory player just
+        // after the first rollback completed.
+        final byte[] lateStats = bytes("{\"late\":\"destination save\"}");
+        final byte[] lateAdvancements = bytes("{\"late\":\"destination advancements\"}");
+        Files.write(fixture.targetStats, lateStats);
+        Files.write(fixture.targetAdvancements, lateAdvancements);
+
+        assertTrue(migration.reconcileRestored("unit-late-target-save"));
+        assertFalse(Files.exists(fixture.targetData));
+        assertFalse(Files.exists(fixture.targetStats));
+        assertFalse(Files.exists(fixture.targetAdvancements));
+        assertFalse(migration.reconcileRestored("unit-already-reconciled"));
+
+        final OfflinePlayerDataMigration attached = OfflinePlayerDataMigration.apply(
+                fixture.sourceData, fixture.targetPlayerdata, OFFLINE_ID, PLAYER, true);
+        attached.commit("unit-target-attached");
+        Files.write(fixture.targetStats, lateStats);
+        Files.write(fixture.targetAdvancements, lateAdvancements);
+        assertFalse(attached.reconcileRestored("unit-must-not-touch-committed"));
+        assertArrayEquals(lateStats, Files.readAllBytes(fixture.targetStats));
+        assertArrayEquals(lateAdvancements, Files.readAllBytes(fixture.targetAdvancements));
+    }
+
+    @Test
+    void reconciliationRestoresPreviousProgressBytesAndSkipsAnUnchangedUnit() throws Exception {
+        final Fixture fixture = fixture(true, true);
+        final byte[] oldData = Files.readAllBytes(fixture.targetData);
+        final byte[] oldStats = Files.readAllBytes(fixture.targetStats);
+        final byte[] oldAdvancements = Files.readAllBytes(fixture.targetAdvancements);
+        final OfflinePlayerDataMigration migration = OfflinePlayerDataMigration.apply(
+                fixture.sourceData, fixture.targetPlayerdata, OFFLINE_ID, PLAYER, true);
+        migration.restore("unit-preparation-failed");
+
+        Files.write(fixture.targetStats, bytes("{\"overwritten\":\"by late target save\"}"));
+        assertTrue(migration.reconcileRestored("unit-late-target-save"));
+        assertArrayEquals(oldData, Files.readAllBytes(fixture.targetData));
+        assertArrayEquals(oldStats, Files.readAllBytes(fixture.targetStats));
+        assertArrayEquals(oldAdvancements, Files.readAllBytes(fixture.targetAdvancements));
+        assertFalse(migration.reconcileRestored("unit-stable-rollback"));
+        assertEquals(0, temporaryFileCount(fixture.targetPlayerdata.getParent().getParent()));
+    }
+
+    @Test
+    void staleFailedTransactionCannotReconcileANewerAttemptsFiles() throws Exception {
+        final Fixture fixture = fixture(false, false);
+        final OfflinePlayerDataMigration failed = OfflinePlayerDataMigration.apply(
+                fixture.sourceData, fixture.targetPlayerdata, OFFLINE_ID, PLAYER, true);
+        failed.restore("unit-preparation-failed");
+
+        final OfflinePlayerDataMigration retry = OfflinePlayerDataMigration.apply(
+                fixture.sourceData, fixture.targetPlayerdata, OFFLINE_ID, PLAYER, true);
+        assertFalse(failed.reconcileRestored("unit-stale-late-target-save"));
+        assertArrayEquals(fixture.sourceDataBytes, Files.readAllBytes(fixture.targetData));
+        assertArrayEquals(STATS, Files.readAllBytes(fixture.targetStats));
+        assertArrayEquals(ADVANCEMENTS, Files.readAllBytes(fixture.targetAdvancements));
+        retry.restore("unit-retry-failed");
+        assertFalse(Files.exists(fixture.targetData));
+        assertFalse(Files.exists(fixture.targetStats));
+        assertFalse(Files.exists(fixture.targetAdvancements));
+    }
+
+    @Test
     void rejectsMissingProgressSnapshotsBeforeTouchingDestination() throws Exception {
         final Fixture fixture = fixture(true, true);
         final byte[] oldData = Files.readAllBytes(fixture.targetData);

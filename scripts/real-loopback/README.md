@@ -118,3 +118,29 @@ identity is the offline UUID of `PKAlice` used by the disposable worlds.
   tests; those tests must never be cited as a real handoff.
 - After any deliberately failed target attempt, verify the dirty-target warning above
   before running a clean preservation check.
+
+## Final reconciliation regression (2027-01-01)
+
+- The release-21-target adapter artifact
+  `PlayerKernel-ViaProxy-0.1.0-SNAPSHOT.jar` had SHA-256
+  `d8340d3d89efca26fa331601d50d72bf2b975d0a508a57fb7b32f8aff0c0842f`
+  and class-file major version 65. An earlier locally rebuilt artifact targeting
+  Java 25 (major version 69) loaded but failed the live legacy handoff with the
+  extra-byte bundle decoder error. Keep the adapter build on its Java 21 target.
+- Real isolated 1.20.1 client, ViaProxy, primary A and peaceful 1.20.4
+  destination B. B's active UUID `.dat`, stats JSON and advancements JSON were
+  absent before the attempt (an old `.dat_old` backup was ignored).
+- `HANDOFF_SUCCEEDED` was followed by all three
+  `*_SNAPSHOT_COMMITTED ... reason=target-attached` events. More than 25 seconds
+  later B still listed `PKAlice`, at the same position with 10 dirt, health 20,
+  food 20, XP 0 and on-ground true. The destination's three files existed and
+  matched the adapter's staged SHA-256 values.
+- Holding W on the real client moved B's authoritative position from
+  `(59.946, -60, 27.804)` to `(60.685, -60, 27.711)`. Chat
+  `final-reconcile-verified-ok` appeared in B's server log as
+  `[Not Secure] <PKAlice> ...`. No destination decoder error or plugin rollback
+  occurred. The HUD stayed at 10 dirt with full health and hunger.
+- Late-write reconciliation after rollback is covered by deterministic adapter
+  unit tests, including late writes to newly created and previously existing
+  files, committed-state protection and stale-attempt isolation. This run is a
+  positive-path check, not a real-server late-save fault injection.

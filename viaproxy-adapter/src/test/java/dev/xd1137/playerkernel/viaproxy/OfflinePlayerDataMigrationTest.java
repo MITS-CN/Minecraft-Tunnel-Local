@@ -94,6 +94,65 @@ class OfflinePlayerDataMigrationTest {
     }
 
     @Test
+    void lateDestinationSaveIsReconciledOnlyForTheStillOwnedRollback() throws Exception {
+        final Path source = this.temporary.resolve("flushed.dat");
+        final Path playerdata = Files.createDirectory(this.temporary.resolve("playerdata"));
+        final Path target = playerdata.resolve(OFFLINE_ID + ".dat");
+        Files.write(source, snapshot(OFFLINE_ID, 3700));
+
+        final OfflinePlayerDataMigration migration = OfflinePlayerDataMigration.apply(
+                source, playerdata, OFFLINE_ID, PLAYER);
+        migration.restore("test-cancelled-before-cut");
+        assertFalse(Files.exists(target));
+
+        // The destination briefly loaded the staged file and flushes its own
+        // representation after the first rollback deleted it.
+        final byte[] lateSave = "destination late playerdata save".getBytes(StandardCharsets.UTF_8);
+        Files.write(target, lateSave);
+        assertTrue(migration.reconcileRestored("test-late-target-save"));
+        assertFalse(Files.exists(target));
+        assertFalse(migration.reconcileRestored("test-already-reconciled"));
+
+        final byte[] original = "original destination save".getBytes(StandardCharsets.UTF_8);
+        Files.write(target, original);
+        final OfflinePlayerDataMigration restoring = OfflinePlayerDataMigration.apply(
+                source, playerdata, OFFLINE_ID, PLAYER);
+        restoring.restore("test-preparation-failed");
+        Files.write(target, lateSave);
+        assertTrue(restoring.reconcileRestored("test-late-target-save"));
+        assertArrayEquals(original, Files.readAllBytes(target));
+        assertFalse(restoring.reconcileRestored("test-stable-rollback"));
+        assertOnlyTargetAndSourceExist(source, target);
+    }
+
+    @Test
+    void committedAndNewerAttemptsAreNeverModifiedByAnOldReconciler() throws Exception {
+        final Path source = this.temporary.resolve("flushed.dat");
+        final Path playerdata = Files.createDirectory(this.temporary.resolve("playerdata"));
+        final Path target = playerdata.resolve(OFFLINE_ID + ".dat");
+        final byte[] snapshot = snapshot(OFFLINE_ID, 3700);
+        Files.write(source, snapshot);
+
+        final OfflinePlayerDataMigration attached = OfflinePlayerDataMigration.apply(
+                source, playerdata, OFFLINE_ID, PLAYER);
+        attached.commit("test-target-attached");
+        final byte[] serverSave = "destination continued after attachment".getBytes(StandardCharsets.UTF_8);
+        Files.write(target, serverSave);
+        assertFalse(attached.reconcileRestored("test-committed"));
+        assertArrayEquals(serverSave, Files.readAllBytes(target));
+
+        final OfflinePlayerDataMigration failed = OfflinePlayerDataMigration.apply(
+                source, playerdata, OFFLINE_ID, PLAYER);
+        failed.restore("test-preparation-failed");
+        final OfflinePlayerDataMigration retry = OfflinePlayerDataMigration.apply(
+                source, playerdata, OFFLINE_ID, PLAYER);
+        assertFalse(failed.reconcileRestored("test-stale-transaction"));
+        assertArrayEquals(snapshot, Files.readAllBytes(target));
+        retry.restore("test-retry-aborted");
+        assertArrayEquals(serverSave, Files.readAllBytes(target));
+    }
+
+    @Test
     void rejectsWrongOfflineIdentityWithoutChangingDestination() throws Exception {
         final Path source = this.temporary.resolve("other-player.dat");
         final Path playerdata = Files.createDirectory(this.temporary.resolve("playerdata"));

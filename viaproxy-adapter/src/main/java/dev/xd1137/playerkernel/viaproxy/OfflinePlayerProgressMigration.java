@@ -16,6 +16,7 @@ import java.nio.file.StandardOpenOption;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
@@ -23,7 +24,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Optional companion transaction for vanilla JSON statistics and advancements.
@@ -41,12 +43,28 @@ final class OfflinePlayerProgressMigration {
     private static final int MAX_JSON_DEPTH = 64;
     private static final int MAX_JSON_NODES = 1_000_000;
     private static final String TEMP_PREFIX = ".pk-progress-";
+    private static final Map<Path, Generation> OWNERS = new ConcurrentHashMap<>();
 
+    private enum Outcome { PENDING, COMMITTED, RESTORED }
+    private static final class Generation { private long value; }
+
+    private final Path ownershipKey;
+    private final Generation owner;
+    private final long generation;
     private final List<Artifact> artifacts;
     private final String playerName;
-    private final AtomicBoolean finalized = new AtomicBoolean();
+    private final AtomicReference<Outcome> outcome = new AtomicReference<>(Outcome.PENDING);
 
-    private OfflinePlayerProgressMigration(final List<Artifact> artifacts, final String playerName) {
+    private OfflinePlayerProgressMigration(
+            final Path ownershipKey,
+            final Generation owner,
+            final long generation,
+            final List<Artifact> artifacts,
+            final String playerName
+    ) {
+        this.ownershipKey = ownershipKey;
+        this.owner = owner;
+        this.generation = generation;
         this.artifacts = List.copyOf(artifacts);
         this.playerName = playerName;
     }
@@ -84,26 +102,33 @@ final class OfflinePlayerProgressMigration {
         validateStats(stats);
         validateAdvancements(advancements);
 
-        final Path statsDirectory = ensureDirectory(targetWorld.resolve("stats"), "target stats");
-        final Path advancementsDirectory =
-                ensureDirectory(targetWorld.resolve("advancements"), "target advancements");
-        final List<Artifact> staged = new ArrayList<>();
-        try {
-            staged.add(stage("stats", "stats/" + fileName, statsDirectory.resolve(fileName), stats));
-            staged.add(stage("advancements", "advancements/" + fileName,
-                    advancementsDirectory.resolve(fileName), advancements));
-        } catch (final IOException | RuntimeException failure) {
-            new OfflinePlayerProgressMigration(staged, playerName).restore("staging-failed");
-            throw failure;
+        final Path ownershipKey = target.resolve(fileName);
+        final Generation owner = OWNERS.computeIfAbsent(ownershipKey, ignored -> new Generation());
+        synchronized (owner) {
+            final long generation = nextGeneration(owner);
+            final Path statsDirectory = ensureDirectory(targetWorld.resolve("stats"), "target stats");
+            final Path advancementsDirectory =
+                    ensureDirectory(targetWorld.resolve("advancements"), "target advancements");
+            final List<Artifact> staged = new ArrayList<>();
+            try {
+                staged.add(stage("stats", "stats/" + fileName, statsDirectory.resolve(fileName), stats));
+                staged.add(stage("advancements", "advancements/" + fileName,
+                        advancementsDirectory.resolve(fileName), advancements));
+            } catch (final IOException | RuntimeException failure) {
+                final OfflinePlayerProgressMigration partial = new OfflinePlayerProgressMigration(
+                        ownershipKey, owner, generation, staged, playerName);
+                partial.restore("staging-failed");
+                throw failure;
+            }
+            final OfflinePlayerProgressMigration migration = new OfflinePlayerProgressMigration(
+                    ownershipKey, owner, generation, staged, playerName);
+            staged.forEach(migration::logStaged);
+            return migration;
         }
-        final OfflinePlayerProgressMigration migration =
-                new OfflinePlayerProgressMigration(staged, playerName);
-        staged.forEach(migration::logStaged);
-        return migration;
     }
 
     void commit(final String reason) {
-        if (this.finalized.compareAndSet(false, true)) {
+        if (this.outcome.compareAndSet(Outcome.PENDING, Outcome.COMMITTED)) {
             for (final Artifact artifact : this.artifacts) {
                 PlayerKernelLog.plugin("PLAYER_PROGRESS_SNAPSHOT_COMMITTED",
                         "player=" + this.playerName + " kind=" + artifact.kind + " file=" + artifact.relative
@@ -113,18 +138,62 @@ final class OfflinePlayerProgressMigration {
     }
 
     void restore(final String reason) {
-        if (!this.finalized.compareAndSet(false, true)) {
+        if (!this.outcome.compareAndSet(Outcome.PENDING, Outcome.RESTORED)) {
             return;
         }
+        synchronized (this.owner) {
+            if (ownsFiles()) {
+                restoreOwned(reason, false);
+            }
+        }
+    }
+
+    /**
+     * Re-applies a pre-attachment rollback after the destination server had a
+     * chance to flush its late logout save. Only the still-current failed
+     * transaction may touch the files, and already-restored artifacts are not
+     * rewritten. Returns whether any artifact needed reconciliation.
+     */
+    boolean reconcileRestored(final String reason) {
+        if (this.outcome.get() != Outcome.RESTORED) {
+            return false;
+        }
+        synchronized (this.owner) {
+            if (!ownsFiles() || this.outcome.get() != Outcome.RESTORED) {
+                return false;
+            }
+            return restoreOwned(reason, true);
+        }
+    }
+
+    private boolean ownsFiles() {
+        return OWNERS.get(this.ownershipKey) == this.owner && generationOf(this.owner) == this.generation;
+    }
+
+    private static long generationOf(final Generation owner) {
+        return owner.value;
+    }
+
+    private static long nextGeneration(final Generation owner) {
+        return ++owner.value;
+    }
+
+    private boolean restoreOwned(final String reason, final boolean onlyDirty) {
+        boolean changed = false;
         for (int index = this.artifacts.size() - 1; index >= 0; index--) {
             final Artifact artifact = this.artifacts.get(index);
             try {
+                if (onlyDirty && isAlreadyRestored(artifact)) {
+                    continue;
+                }
                 if (artifact.existed) {
                     replaceAtomically(artifact.previous, artifact.target);
                 } else {
                     Files.deleteIfExists(artifact.target);
                 }
-                PlayerKernelLog.plugin("PLAYER_PROGRESS_SNAPSHOT_RESTORED",
+                changed = true;
+                PlayerKernelLog.plugin(onlyDirty ? "PLAYER_PROGRESS_SNAPSHOT_RECONCILED"
+                                : "PLAYER_PROGRESS_SNAPSHOT_RESTORED",
                         "player=" + this.playerName + " kind=" + artifact.kind + " file=" + artifact.relative
                                 + " reason=" + reason + " restoredExisting=" + artifact.existed);
             } catch (final IOException | RuntimeException error) {
@@ -133,10 +202,24 @@ final class OfflinePlayerProgressMigration {
                                 + " reason=" + reason + " error=" + error);
             }
         }
+        return changed;
+    }
+
+    private static boolean isAlreadyRestored(final Artifact artifact) throws IOException {
+        final Path target = artifact.target;
+        if (!Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
+            return !artifact.existed;
+        }
+        if (!artifact.existed || !Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS)
+                || Files.size(target) != artifact.previous.length) {
+            return false;
+        }
+        return Arrays.equals(readBounded(target, MAX_PREVIOUS_BYTES, "restored destination " + artifact.kind),
+                artifact.previous);
     }
 
     boolean isFinalized() {
-        return this.finalized.get();
+        return this.outcome.get() != Outcome.PENDING;
     }
 
     private void logStaged(final Artifact artifact) {

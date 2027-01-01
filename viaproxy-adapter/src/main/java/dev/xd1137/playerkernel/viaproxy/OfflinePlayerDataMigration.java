@@ -16,6 +16,7 @@ import java.nio.file.StandardOpenOption;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
@@ -24,7 +25,8 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.zip.GZIPInputStream;
 
 /**
@@ -45,7 +47,14 @@ final class OfflinePlayerDataMigration {
     private static final int MAX_NBT_DEPTH = 64;
     private static final int MAX_NBT_NODES = 1_000_000;
     private static final String TEMP_PREFIX = ".pk-playerdata-";
+    private static final Map<Path, Generation> OWNERS = new ConcurrentHashMap<>();
 
+    private enum Outcome { PENDING, COMMITTED, RESTORED }
+    private static final class Generation { private long value; }
+
+    private final Path ownershipKey;
+    private final Generation owner;
+    private final long generation;
     private final Path target;
     private final byte[] previous;
     private final boolean targetExisted;
@@ -55,9 +64,12 @@ final class OfflinePlayerDataMigration {
     private final int byteCount;
     private final String sha256;
     private final OfflinePlayerProgressMigration progressMigration;
-    private final AtomicBoolean finalized = new AtomicBoolean();
+    private final AtomicReference<Outcome> outcome = new AtomicReference<>(Outcome.PENDING);
 
     private OfflinePlayerDataMigration(
+            final Path ownershipKey,
+            final Generation owner,
+            final long generation,
             final Path target,
             final byte[] previous,
             final boolean targetExisted,
@@ -68,6 +80,9 @@ final class OfflinePlayerDataMigration {
             final String sha256,
             final OfflinePlayerProgressMigration progressMigration
     ) {
+        this.ownershipKey = ownershipKey;
+        this.owner = owner;
+        this.generation = generation;
         this.target = target;
         this.previous = previous;
         this.targetExisted = targetExisted;
@@ -127,47 +142,54 @@ final class OfflinePlayerDataMigration {
                 && (!Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS) || Files.isSymbolicLink(target))) {
             throw new SnapshotRejectedException("destination playerdata path is not a regular non-symlink file");
         }
-        final boolean existed = Files.exists(target, LinkOption.NOFOLLOW_LINKS);
-        final byte[] previous = existed ? readBounded(target, MAX_NBT_BYTES, "existing destination playerdata") : null;
-        final String digest = sha256(snapshot);
-        final OfflinePlayerProgressMigration progressMigration = includePlayerProgress
-                ? OfflinePlayerProgressMigration.apply(source, normalizedDirectory, expectedOfflineId, playerName)
-                : null;
+        final Path ownershipKey = target;
+        final Generation owner = OWNERS.computeIfAbsent(ownershipKey, ignored -> new Generation());
+        synchronized (owner) {
+            final long generation = ++owner.value;
+            final boolean existed = Files.exists(target, LinkOption.NOFOLLOW_LINKS);
+            final byte[] previous = existed
+                    ? readBounded(target, MAX_NBT_BYTES, "existing destination playerdata") : null;
+            final String digest = sha256(snapshot);
+            final OfflinePlayerProgressMigration progressMigration = includePlayerProgress
+                    ? OfflinePlayerProgressMigration.apply(source, normalizedDirectory, expectedOfflineId, playerName)
+                    : null;
 
-        Path temporary = null;
-        try {
-            temporary = Files.createTempFile(normalizedDirectory, TEMP_PREFIX, ".tmp");
-            try (FileChannel channel = FileChannel.open(
-                    temporary, StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING)) {
-                final ByteBuffer bytes = ByteBuffer.wrap(snapshot);
-                while (bytes.hasRemaining()) {
-                    channel.write(bytes);
+            Path temporary = null;
+            try {
+                temporary = Files.createTempFile(normalizedDirectory, TEMP_PREFIX, ".tmp");
+                try (FileChannel channel = FileChannel.open(
+                        temporary, StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING)) {
+                    final ByteBuffer bytes = ByteBuffer.wrap(snapshot);
+                    while (bytes.hasRemaining()) {
+                        channel.write(bytes);
+                    }
+                    channel.force(true);
                 }
-                channel.force(true);
+                moveReplacing(temporary, target);
+                temporary = null;
+            } catch (final IOException | RuntimeException error) {
+                deleteTemporary(temporary, error);
+                if (progressMigration != null) {
+                    progressMigration.restore("staging-failed");
+                }
+                throw error;
             }
-            moveReplacing(temporary, target);
-            temporary = null;
-        } catch (final IOException | RuntimeException error) {
-            deleteTemporary(temporary, error);
-            if (progressMigration != null) {
-                progressMigration.restore("staging-failed");
-            }
-            throw error;
-        }
 
-        final OfflinePlayerDataMigration migration = new OfflinePlayerDataMigration(
-                target, previous, existed, expectedOfflineId, playerName, validated.dataVersion(),
-                snapshot.length, digest, progressMigration);
-        PlayerKernelLog.plugin("PLAYER_STATE_SNAPSHOT_STAGED",
-                "player=" + playerName + " file=" + target.getFileName()
-                        + " bytes=" + snapshot.length + " dataVersion=" + validated.dataVersion()
-                        + " sha256=" + digest + " replacedExisting=" + existed);
-        return migration;
+            final OfflinePlayerDataMigration migration = new OfflinePlayerDataMigration(
+                    ownershipKey, owner, generation,
+                    target, previous, existed, expectedOfflineId, playerName, validated.dataVersion(),
+                    snapshot.length, digest, progressMigration);
+            PlayerKernelLog.plugin("PLAYER_STATE_SNAPSHOT_STAGED",
+                    "player=" + playerName + " file=" + target.getFileName()
+                            + " bytes=" + snapshot.length + " dataVersion=" + validated.dataVersion()
+                            + " sha256=" + digest + " replacedExisting=" + existed);
+            return migration;
+        }
     }
 
     /** Marks the migrated file as owned by the successfully attached target. */
     void commit(final String reason) {
-        if (this.finalized.compareAndSet(false, true)) {
+        if (this.outcome.compareAndSet(Outcome.PENDING, Outcome.COMMITTED)) {
             if (this.progressMigration != null) {
                 this.progressMigration.commit(reason);
             }
@@ -182,26 +204,92 @@ final class OfflinePlayerDataMigration {
      * file if it did not exist). Only valid before the target was attached.
      */
     void restore(final String reason) {
-        if (!this.finalized.compareAndSet(false, true)) {
+        if (!this.outcome.compareAndSet(Outcome.PENDING, Outcome.RESTORED)) {
             return;
         }
-        try {
-            if (this.progressMigration != null) {
-                this.progressMigration.restore(reason);
+        synchronized (this.owner) {
+            if (!ownsFiles()) {
+                return;
             }
-            if (this.targetExisted) {
-                replaceAtomically(this.previous, this.target);
-            } else {
-                Files.deleteIfExists(this.target);
+            try {
+                restoreOwned(reason);
+                PlayerKernelLog.plugin("PLAYER_STATE_SNAPSHOT_RESTORED",
+                        "player=" + this.playerName + " file=" + this.target.getFileName()
+                                + " reason=" + reason + " restoredExisting=" + this.targetExisted);
+            } catch (final IOException | RuntimeException error) {
+                PlayerKernelLog.plugin("PLAYER_STATE_SNAPSHOT_ROLLBACK_FAILED",
+                        "player=" + this.playerName + " file=" + this.target.getFileName()
+                                + " reason=" + reason + " error=" + error);
             }
-            PlayerKernelLog.plugin("PLAYER_STATE_SNAPSHOT_RESTORED",
-                    "player=" + this.playerName + " file=" + this.target.getFileName()
-                            + " reason=" + reason + " restoredExisting=" + this.targetExisted);
-        } catch (final IOException | RuntimeException error) {
-            PlayerKernelLog.plugin("PLAYER_STATE_SNAPSHOT_ROLLBACK_FAILED",
-                    "player=" + this.playerName + " file=" + this.target.getFileName()
-                            + " reason=" + reason + " error=" + error);
         }
+    }
+
+    /**
+     * The destination may persist its in-memory player immediately after the
+     * attachment was abandoned, recreating files the first rollback removed.
+     * Re-apply that rollback only while this transaction still owns the target
+     * path and only for artifacts that actually changed after rollback.
+     */
+    boolean reconcileRestored(final String reason) {
+        if (this.outcome.get() != Outcome.RESTORED) {
+            return false;
+        }
+        synchronized (this.owner) {
+            if (!ownsFiles() || this.outcome.get() != Outcome.RESTORED) {
+                return false;
+            }
+            try {
+                final boolean progressChanged = this.progressMigration != null
+                        && this.progressMigration.reconcileRestored(reason);
+                final boolean playerChanged;
+                if (isAlreadyRestored()) {
+                    playerChanged = false;
+                } else {
+                    if (this.targetExisted) {
+                        replaceAtomically(this.previous, this.target);
+                    } else {
+                        Files.deleteIfExists(this.target);
+                    }
+                    playerChanged = true;
+                    PlayerKernelLog.plugin("PLAYER_STATE_SNAPSHOT_RECONCILED",
+                            "player=" + this.playerName + " file=" + this.target.getFileName()
+                                    + " reason=" + reason + " restoredExisting=" + this.targetExisted);
+                }
+                return progressChanged || playerChanged;
+            } catch (final IOException | RuntimeException error) {
+                PlayerKernelLog.plugin("PLAYER_STATE_SNAPSHOT_ROLLBACK_FAILED",
+                        "player=" + this.playerName + " file=" + this.target.getFileName()
+                                + " reason=" + reason + " error=" + error);
+                return false;
+            }
+        }
+    }
+
+    private boolean ownsFiles() {
+        return OWNERS.get(this.ownershipKey) == this.owner && this.owner.value == this.generation;
+    }
+
+    private void restoreOwned(final String reason) throws IOException {
+        if (this.progressMigration != null) {
+            this.progressMigration.restore(reason);
+        }
+        if (this.targetExisted) {
+            replaceAtomically(this.previous, this.target);
+        } else {
+            Files.deleteIfExists(this.target);
+        }
+    }
+
+    private boolean isAlreadyRestored() throws IOException {
+        if (!Files.exists(this.target, LinkOption.NOFOLLOW_LINKS)) {
+            return !this.targetExisted;
+        }
+        if (!this.targetExisted || !Files.isRegularFile(this.target, LinkOption.NOFOLLOW_LINKS)
+                || Files.size(this.target) != this.previous.length) {
+            return false;
+        }
+        return Arrays.equals(readBounded(this.target, MAX_NBT_BYTES, "restored destination playerdata"),
+                this.previous);
     }
 
     UUID playerId() {
@@ -221,7 +309,7 @@ final class OfflinePlayerDataMigration {
     }
 
     boolean isFinalized() {
-        return this.finalized.get();
+        return this.outcome.get() != Outcome.PENDING;
     }
 
     boolean includesPlayerProgress() {

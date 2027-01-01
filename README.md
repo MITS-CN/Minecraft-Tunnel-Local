@@ -324,10 +324,15 @@ while a successful attachment commits all three. Staging and rollback use
 per-file atomic replacement where the filesystem supports it, and each artifact
 logs its own staged/committed/restored event and SHA-256 where applicable.
 Other players' files are untouched. Rollback exchanges files while a destination
-server may still be finishing the failed login; if that server writes its own
-player save after the restore, newly created progress files can remain on disk.
-Such a failed attempt is not proof of a clean destination and the files must be
-removed before retrying against an already-running target.
+server may still be finishing the failed login or flushing its player save. To
+cover that late write, the driver keeps the failed attachment's cleanup pending and
+schedules two reconciliation passes (250 ms and a further 1 s). Each pass is bound
+to the failed attempt's per-file generation and restores or removes an artifact only
+when it still contains that attempt's bytes. A commit or a newer retry invalidates
+the old generation, so a late pass cannot overwrite attached or newer state. The
+unit tests simulate late saves for both newly created and previously existing files.
+This is a bounded, best-effort reconciliation rather than a lock on the destination
+server: an operator should still verify a failed target and clean it before reuse.
 
 An isolated local 1.20.4 run moved a real client from A to B with inventory, armor,
 XP, effects, statistics and advancements. B's command state matched the source
@@ -353,10 +358,15 @@ and observed a source stack of 10 dirt becoming 20 on the destination. Repeating
 with all three destination files absent (`replacedExisting=false`) preserved the
 stack at 10, as shown both by the real 1.20.1 client's inventory and destination
 RCON; it stayed at 10 after walking on B. The destination logged the client's chat
-and rewrote its own playerdata and statistics. That establishes the clean result
-only: a dirty target can still contaminate or duplicate migrated state, and the
-failed-save cleanup race above is not solved by the snapshot format. The repeatable
-procedure and artifacts are listed in `scripts/real-loopback/README.md`.
+and rewrote its own playerdata and statistics. A dirty target can still contaminate
+migrated state; the snapshot format is not a substitute for clean target storage.
+
+The reconciliation follow-up was rebuilt with the adapter's Java 21 bytecode target
+(class-file major version 65) and retested end to end. On a clean target the real
+1.20.1 client remained on B and playable well past the reconciliation window, the
+destination RCON reported the same stack of 10, and movement and chat reached B.
+The repeatable procedure and artifacts are listed in
+`scripts/real-loopback/README.md`.
 
 The base policy transfers one already-persisted **player-data file**; the optional
 flag above adds only the two named vanilla JSON progress files. Neither is an
