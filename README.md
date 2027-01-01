@@ -25,7 +25,7 @@ Experiments in the separate Temporary-test repository established that:
 5. ViaCodec translates packets on the secondary pipeline. The remaining gameplay packet gaps were traced to NetMinecraft's decoder registry coverage, not a missing ViaCodec pass.
 6. NetMinecraft's UnknownPacket retains the packet ID and complete raw payload. The default registry does not yet decode most gameplay packet classes.
 
-These experiments validated the low-level ViaProxy construction and protocol path. The public PlayerKernel session API now exists; the new opt-in PLAY packet route still requires runtime validation against a real client and backend. This is not a claim that arbitrary gameplay packets are universally safe to mirror.
+These experiments validated the low-level ViaProxy construction and protocol path. The public PlayerKernel session API now exists, and the opt-in live-handoff route has since been exercised with real clients and backends in an isolated loopback environment. The supported claim is deliberately narrow: offline-mode, local-file player state that was already flushed, with a prepared destination and the documented limitations below. This is not a claim that arbitrary gameplay packets or player state are universally safe to mirror or migrate.
 
 ## Development stages
 
@@ -35,11 +35,11 @@ Completed:
 3. Packet event dispatch for decoded packets and raw/unknown packets.
 4. Explicit session lifecycle, session creation, subscriptions, and outbound packet APIs.
 5. Shared ViaProxy command runtime with Brigadier tree merging, dispatch, permission checks, and contextual completion, integrated into the PlayerKernel plugin and artifact.
+6. Compile and validate LOGIN/CONFIGURATION on the formal adapter against the pinned ViaProxy runtime and real backends.
+7. Exercise opt-in live handoff, including translated legacy-client PLAY traffic, sustained post-handoff play, explicit refusal on unsafe state, and rollback/reconciliation on failed attachment, against real isolated backends and clients.
+8. Document the verified runtime combinations, evidence, build requirements, and compatibility boundaries below and in `scripts/real-loopback/README.md`.
 
-In progress:
-6. Compile and validate LOGIN/CONFIGURATION on the formal adapter against the pinned ViaProxy runtime and a real backend.
-7. Validate opt-in PLAY packet routing, sustained traffic, and isolation against real clients/backends.
-8. Document supported protocol/runtime combinations and compatibility boundaries.
+The handoff remains an experimental offline loopback capability rather than a production migration service. World terrain, online-mode accounts, general mod/quest state, and arbitrary live server internals are outside its supported scope.
 
 ## Session core
 

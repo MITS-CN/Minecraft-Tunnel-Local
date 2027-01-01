@@ -121,6 +121,9 @@ identity is the offline UUID of `PKAlice` used by the disposable worlds.
 
 ## Final reconciliation regression (2027-01-01)
 
+- Validated implementation commit: `963dd978da48de63d46f495df8075e2fe738d37f`
+  (`fix: reconcile late destination saves after rollback`). The later
+  documentation update only records this result and changes no runtime code.
 - The release-21-target adapter artifact
   `PlayerKernel-ViaProxy-0.1.0-SNAPSHOT.jar` had SHA-256
   `d8340d3d89efca26fa331601d50d72bf2b975d0a508a57fb7b32f8aff0c0842f`
