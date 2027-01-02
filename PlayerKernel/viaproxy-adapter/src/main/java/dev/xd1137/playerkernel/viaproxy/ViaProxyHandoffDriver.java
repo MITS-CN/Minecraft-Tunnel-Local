@@ -111,8 +111,16 @@ final class ViaProxyHandoffDriver implements HandoffDriver<Packet>, HandoffTarge
             validatePrimary();
             requireSupportedPlayerStatePolicy(this.options);
             stagePlayerDataMigration();
+            com.viaversion.viaversion.api.protocol.version.ProtocolVersion targetVersion =
+                    this.primary.getServerVersion();
+            try {
+                targetVersion = ViaProxyBackendProtocolProbe.probe(target);
+            } catch (final IOException | RuntimeException probeError) {
+                // Some deployments disable status replies. Keep the previous
+                // fallback for those targets; LOGIN failure still rolls back.
+            }
             final ViaProxyBackendSession created =
-                    this.manager.createOfflineSession(this.primary, target, this.playerName);
+                    this.manager.createOfflineSession(this.primary, target, this.playerName, targetVersion);
             this.session = created;
             this.phase = Phase.PREPARING;
             created.subscribe(envelope -> { }, error -> { });
@@ -208,7 +216,20 @@ final class ViaProxyHandoffDriver implements HandoffDriver<Packet>, HandoffTarge
             throw new HandoffException(HandoffException.Reason.UNSUPPORTED_PROTOCOL,
                     "primary protocol versions are unavailable");
         }
-        final com.mojang.authlib.GameProfile profile = this.primary.getGameProfile();
+        this.playerName = requireSupportedPrimaryIdentity(this.primary.getGameProfile(), this.options);
+    }
+
+    /**
+     * Validates the identity the offline secondary will present. The default and
+     * file-snapshot policies require the primary UUID to equal the offline UUID.
+     * Only the explicit disposable-lobby policy permits an authenticated primary
+     * profile to continue under the same name's offline UUID.
+     */
+    static String requireSupportedPrimaryIdentity(
+            final com.mojang.authlib.GameProfile profile,
+            final HandoffOptions options
+    ) {
+        Objects.requireNonNull(options, "options");
         if (profile == null || profile.name() == null || profile.id() == null) {
             throw new HandoffException(HandoffException.Reason.UNSUPPORTED_IDENTITY,
                     "primary game profile is unavailable for a same-identity offline handoff");
@@ -216,13 +237,13 @@ final class ViaProxyHandoffDriver implements HandoffDriver<Packet>, HandoffTarge
         final String name = profile.name();
         final UUID offlineUuid = UUID.nameUUIDFromBytes(
                 ("OfflinePlayer:" + name).getBytes(StandardCharsets.UTF_8));
-        if (!offlineUuid.equals(profile.id())) {
+        if (!offlineUuid.equals(profile.id()) && !options.allowOfflineIdentityFallback()) {
             // A secondary offline LOGIN cannot preserve an online account's UUID.
             // Refuse rather than silently give the destination a different player.
             throw new HandoffException(HandoffException.Reason.UNSUPPORTED_IDENTITY,
                     "only offline-mode primaries can preserve identity on an offline secondary login");
         }
-        this.playerName = name;
+        return name;
     }
 
     private void onProtocol(final ProtocolState state) {

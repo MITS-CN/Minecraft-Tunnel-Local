@@ -157,4 +157,22 @@ class HandoffOptionsTest {
         assertFalse(discard.includePlayerProgress());
         assertEquals("UNSAFE_DISCARD_OPT_IN", HandoffOptions.policyName(discard));
     }
+
+    @Test
+    void disposableLobbyHandoffIsADistinctExplicitPolicy() {
+        final HandoffOptions lobby = HandoffOptions.disposableLobbyHandoff();
+        assertTrue(lobby.allowUnsafePlayerStateDiscard());
+        assertTrue(lobby.allowOfflineIdentityFallback());
+        assertFalse(lobby.usesOfflineFileSnapshot());
+        assertTrue(lobby.permitsHandoff());
+        assertEquals("DISPOSABLE_LOBBY_OFFLINE_IDENTITY", HandoffOptions.policyName(lobby));
+
+        // Existing explicit policies and property opt-ins keep the stricter identity check.
+        assertFalse(HandoffOptions.unsafePlayerStateDiscard().allowOfflineIdentityFallback());
+        assertFalse(HandoffOptions.fromProperty("true").allowOfflineIdentityFallback());
+        assertFalse(HandoffOptions.offlineFileSnapshot(
+                Path.of("source.dat"), Path.of("target")).allowOfflineIdentityFallback());
+        assertThrows(IllegalArgumentException.class,
+                () -> new HandoffOptions(false, null, null, false, true));
+    }
 }

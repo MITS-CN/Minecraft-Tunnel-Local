@@ -10,7 +10,10 @@ import java.util.function.Function;
  * <p>The default is fail-closed. There are two explicit alternatives to that
  * refusal: replace the destination's offline player file with a previously
  * flushed source snapshot ({@value #OFFLINE_FILE_SNAPSHOT_MODE}), or discard
- * state for a disposable test character. The file-snapshot mode is deliberately
+ * state for a disposable test character. The disposable-lobby policy additionally
+ * permits a temporary lobby's authenticated profile to continue under the
+ * destination's offline, name-derived identity; it is never enabled for the
+ * default or file-snapshot policies. The file-snapshot mode is deliberately
  * narrow: it requires two operator-supplied local paths and does not claim to
  * synchronize a live, remote, or online-mode backend.</p>
  */
@@ -18,7 +21,8 @@ public record HandoffOptions(
         boolean allowUnsafePlayerStateDiscard,
         Path sourcePlayerData,
         Path targetPlayerDataDirectory,
-        boolean includePlayerProgress
+        boolean includePlayerProgress,
+        boolean allowOfflineIdentityFallback
 ) {
     public static final String UNSAFE_PLAYER_STATE_DISCARD_PROPERTY =
             "playerkernel.handoff.unsafeStateDiscard";
@@ -32,12 +36,13 @@ public record HandoffOptions(
     public static final String INCLUDE_PLAYER_PROGRESS_PROPERTY =
             "playerkernel.handoff.includePlayerProgress";
 
-    private static final HandoffOptions SAFE = new HandoffOptions(false, null, null, false);
-    private static final HandoffOptions UNSAFE_DISCARD = new HandoffOptions(true, null, null, false);
+    private static final HandoffOptions SAFE = new HandoffOptions(false, null, null, false, false);
+    private static final HandoffOptions UNSAFE_DISCARD = new HandoffOptions(true, null, null, false, false);
+    private static final HandoffOptions DISPOSABLE_LOBBY = new HandoffOptions(true, null, null, false, true);
 
     /** Backwards-compatible constructor for policy-only callers. */
     public HandoffOptions(final boolean allowUnsafePlayerStateDiscard) {
-        this(allowUnsafePlayerStateDiscard, null, null, false);
+        this(allowUnsafePlayerStateDiscard, null, null, false, false);
     }
 
     /** Backwards-compatible constructor for playerdata-only callers. */
@@ -46,7 +51,18 @@ public record HandoffOptions(
             final Path sourcePlayerData,
             final Path targetPlayerDataDirectory
     ) {
-        this(allowUnsafePlayerStateDiscard, sourcePlayerData, targetPlayerDataDirectory, false);
+        this(allowUnsafePlayerStateDiscard, sourcePlayerData, targetPlayerDataDirectory, false, false);
+    }
+
+    /** Backwards-compatible constructor for policy and offline-file callers. */
+    public HandoffOptions(
+            final boolean allowUnsafePlayerStateDiscard,
+            final Path sourcePlayerData,
+            final Path targetPlayerDataDirectory,
+            final boolean includePlayerProgress
+    ) {
+        this(allowUnsafePlayerStateDiscard, sourcePlayerData, targetPlayerDataDirectory,
+                includePlayerProgress, false);
     }
 
     public HandoffOptions {
@@ -58,6 +74,9 @@ public record HandoffOptions(
         }
         if (includePlayerProgress && sourcePlayerData == null) {
             throw new IllegalArgumentException("player progress migration requires offline file snapshot paths");
+        }
+        if (allowOfflineIdentityFallback && !allowUnsafePlayerStateDiscard) {
+            throw new IllegalArgumentException("offline identity fallback is only valid for a disposable lobby");
         }
     }
 
@@ -72,6 +91,17 @@ public record HandoffOptions(
      */
     public static HandoffOptions unsafePlayerStateDiscard() {
         return UNSAFE_DISCARD;
+    }
+
+    /**
+     * Explicit policy for a non-persistent lobby whose original connection may
+     * carry an authenticated profile. The secondary login uses the destination's
+     * offline identity derived from the same player name, so an online account's
+     * UUID and account-bound data are not preserved. Failures still leave the
+     * player in the lobby.
+     */
+    public static HandoffOptions disposableLobbyHandoff() {
+        return DISPOSABLE_LOBBY;
     }
 
     /**
@@ -102,7 +132,7 @@ public record HandoffOptions(
                 Objects.requireNonNull(sourcePlayerData, "sourcePlayerData").toAbsolutePath().normalize(),
                 Objects.requireNonNull(targetPlayerDataDirectory, "targetPlayerDataDirectory")
                         .toAbsolutePath().normalize(),
-                includePlayerProgress);
+                includePlayerProgress, false);
     }
 
     public boolean usesOfflineFileSnapshot() {
@@ -148,6 +178,9 @@ public record HandoffOptions(
     }
 
     static String policyName(final HandoffOptions options) {
+        if (options.allowOfflineIdentityFallback()) {
+            return "DISPOSABLE_LOBBY_OFFLINE_IDENTITY";
+        }
         if (options.allowUnsafePlayerStateDiscard()) {
             return "UNSAFE_DISCARD_OPT_IN";
         }

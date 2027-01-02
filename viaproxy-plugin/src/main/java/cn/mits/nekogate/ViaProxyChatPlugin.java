@@ -7,6 +7,7 @@ import com.viaversion.viaversion.libs.gson.JsonParser;
 import com.viaversion.viaversion.api.Via;
 import com.viaversion.viaversion.api.connection.UserConnection;
 import com.viaversion.viaversion.api.protocol.packet.ClientboundPacketType;
+import com.viaversion.viaversion.api.protocol.packet.PacketWrapper;
 import com.viaversion.viaversion.api.protocol.Protocol;
 import com.viaversion.viaversion.api.protocol.packet.State;
 import com.viaversion.viaversion.api.protocol.packet.VersionedPacketTransformer;
@@ -436,19 +437,21 @@ public final class ViaProxyChatPlugin extends ViaProxyPlugin {
                 UserConnection user = connection.getUserConnection();
                 if (user == null) return false;
                 ClientboundPacketInjection injection = getClientboundPacketInjection(user);
-                CompoundTag titleComponent = new CompoundTag();
-                titleComponent.putString("text", title);
-                CompoundTag subtitleComponent = new CompoundTag();
-                subtitleComponent.putString("text", subtitle);
+                // The packet is injected on the backend->proxy side and is then
+                // translated by ViaVersion for the real client. Its component
+                // encoding must therefore match the backend protocol, not the
+                // client protocol: a 1.20.1 client on a 1.21.x lobby still needs
+                // the NBT component that the backend packet type expects.
+                int backendProtocol = connection.getServerVersion().getVersion();
                 boolean sentTimes = injection.transformer().scheduleSend(user, injection.titleAnimation(), packet -> {
                     packet.write(Types.INT, Math.max(0, fadeIn));
                     packet.write(Types.INT, Math.max(0, stay));
                     packet.write(Types.INT, Math.max(0, fadeOut));
                 });
                 boolean sentTitle = injection.transformer().scheduleSend(user, injection.titleText(),
-                        packet -> packet.write(Types.TRUSTED_TAG, titleComponent));
+                        packet -> writeTextComponent(packet, backendProtocol, title));
                 boolean sentSubtitle = injection.transformer().scheduleSend(user, injection.subtitleText(),
-                        packet -> packet.write(Types.TRUSTED_TAG, subtitleComponent));
+                        packet -> writeTextComponent(packet, backendProtocol, subtitle));
                 return sentTimes && sentTitle && sentSubtitle;
             } catch (RuntimeException error) {
                 NekoGateDiagnosticLogger diagnostics = this.diagnosticLogger;
@@ -558,11 +561,14 @@ public final class ViaProxyChatPlugin extends ViaProxyPlugin {
                     || connection.getP2sConnectionState() != ConnectionState.PLAY) return false;
             UserConnection user = connection.getUserConnection();
             if (user == null) return false;
-            CompoundTag component = new CompoundTag();
-            component.putString("text", message);
+            int proxyClientProtocol = connection.getClientVersion().getVersion();
+            // The synthetic packet uses the backend's packet schema and is
+            // translated afterwards by ViaVersion. Encoding JSON just because
+            // the real client is old breaks the 1.21.x -> 1.20.1 translation.
+            int backendProtocol = connection.getServerVersion().getVersion();
             ClientboundPacketInjection injection = getClientboundPacketInjection(user);
             var transformed = injection.transformer().transform(user, injection.systemChat(), packet -> {
-                packet.write(Types.TRUSTED_TAG, component);
+                writeTextComponent(packet, backendProtocol, message);
                 packet.write(Types.BOOLEAN, false);
             });
             if (transformed == null) {
@@ -575,7 +581,6 @@ public final class ViaProxyChatPlugin extends ViaProxyPlugin {
             }
 
             ProtocolVersion viaClientProtocol = user.getProtocolInfo().protocolVersion();
-            int proxyClientProtocol = connection.getClientVersion().getVersion();
             var targetPacketType = transformed.getPacketType();
             int targetPacketId = transformed.getId();
             NekoGateDiagnosticLogger diagnostics = this.diagnosticLogger;
@@ -647,6 +652,24 @@ public final class ViaProxyChatPlugin extends ViaProxyPlugin {
             throw new IllegalStateException("Cannot inject packets for an unknown backend protocol version");
         }
         return this.packetInjections.computeIfAbsent(serverVersion, this::createClientboundPacketInjection);
+    }
+
+    /**
+     * Backends before 1.20.2 encode chat/title components as JSON strings; the
+     * NBT-based component format used by ViaVersion's trusted tag writer was
+     * introduced with the 1.20.2 protocol. This is the backend packet schema,
+     * independent of the real client's version, which ViaVersion translates to.
+     */
+    private static void writeTextComponent(PacketWrapper packet, int backendProtocol, String text) {
+        if (backendProtocol < 764) {
+            JsonObject component = new JsonObject();
+            component.addProperty("text", text);
+            packet.write(Types.STRING, component.toString());
+            return;
+        }
+        CompoundTag component = new CompoundTag();
+        component.putString("text", text);
+        packet.write(Types.TRUSTED_TAG, component);
     }
 
     @SuppressWarnings({"unchecked", "rawtypes"})

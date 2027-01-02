@@ -105,6 +105,16 @@ public final class ViaProxyBackendSessionManager {
             final BackendEndpoint endpoint,
             final String playerName
     ) {
+        return this.createOfflineSession(primary, endpoint, playerName, null);
+    }
+
+    /** Creates a secondary session using the protocol advertised by its actual target backend. */
+    public ViaProxyBackendSession createOfflineSession(
+            final ProxyConnection primary,
+            final BackendEndpoint endpoint,
+            final String playerName,
+            final com.viaversion.viaversion.api.protocol.version.ProtocolVersion targetServerVersion
+    ) {
         Objects.requireNonNull(primary, "primary");
         Objects.requireNonNull(endpoint, "endpoint");
         validatePlayerName(playerName);
@@ -131,6 +141,9 @@ public final class ViaProxyBackendSessionManager {
         final ViaProxyBackendTransport transport = new ViaProxyBackendTransport(
                 primary, session.id(), loginProfile, loginHello, playerName
         );
+        if (targetServerVersion != null) {
+            transport.setTargetServerVersion(targetServerVersion);
+        }
         final BackendSessionRuntime<Packet> runtime = new BackendSessionRuntime<>(session, transport);
         final BackendSessionHandle<Packet> handle = runtime.handle();
         final CompletableFuture<Void> ready = new CompletableFuture<>();

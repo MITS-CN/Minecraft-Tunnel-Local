@@ -26,6 +26,7 @@ import net.raphimc.netminecraft.packet.impl.login.C2SLoginAcknowledgedPacket;
 import net.raphimc.netminecraft.packet.registry.PacketRegistry;
 import net.raphimc.viaproxy.proxy.proxy2server.Proxy2ServerChannelInitializer;
 import net.raphimc.viaproxy.proxy.session.ProxyConnection;
+import com.viaversion.viaversion.api.protocol.version.ProtocolVersion;
 
 import java.lang.reflect.Field;
 import java.net.InetSocketAddress;
@@ -54,6 +55,8 @@ public final class ViaProxyBackendTransport implements BackendTransport<Packet> 
     private final String playerName;
     private final AtomicReference<ProxyConnection> secondary = new AtomicReference<>();
     private volatile InboundObserver handoffObserver = InboundObserver.NOOP;
+    /** Protocol advertised by this transport's actual target; null retains the legacy primary fallback. */
+    private volatile ProtocolVersion targetServerVersion;
 
     public ViaProxyBackendTransport(final ProxyConnection primary, final UUID sessionId) {
         this(primary, sessionId, null, null, ForkJoinPool.commonPool());
@@ -162,6 +165,10 @@ public final class ViaProxyBackendTransport implements BackendTransport<Packet> 
      */
     void setHandoffObserver(final InboundObserver observer) {
         this.handoffObserver = Objects.requireNonNull(observer, "observer");
+    }
+
+    void setTargetServerVersion(final ProtocolVersion targetServerVersion) {
+        this.targetServerVersion = Objects.requireNonNull(targetServerVersion, "targetServerVersion");
     }
 
     interface InboundObserver {
@@ -285,7 +292,7 @@ public final class ViaProxyBackendTransport implements BackendTransport<Packet> 
 
             final ChannelFuture connectFuture = created.connectToServer(
                     new InetSocketAddress(endpoint.host(), endpoint.port()),
-                    this.primary.getServerVersion()
+                    this.targetServerVersion == null ? this.primary.getServerVersion() : this.targetServerVersion
             );
 
             clientChannel.closeFuture().addListener(ignored -> {
